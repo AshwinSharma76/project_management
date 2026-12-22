@@ -52,7 +52,8 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     /** Anything unexpected: full details go to the log, never to the client. */
     @ExceptionHandler(Exception.class)
     ResponseEntity<ApiResponse<Void>> unexpected(Exception e) {
-        log.error("500 unexpected error", e);
+        // The console format has no requestId, so it is part of the message here
+        log.error("500 unexpected error, requestId={}", MDC.get(RequestLoggingFilter.REQUEST_ID), e);
         return respond(HttpStatus.INTERNAL_SERVER_ERROR, UNEXPECTED);
     }
 
@@ -77,7 +78,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     protected ResponseEntity<Object> handleExceptionInternal(
             Exception e, Object body, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
         if (status.is5xxServerError()) {
-            log.error("{} request failed", status.value(), e);
+            log.error("{} request failed, requestId={}", status.value(), MDC.get(RequestLoggingFilter.REQUEST_ID), e);
             body = ApiResponse.error(UNEXPECTED);
         } else {
             // Only the type: the message can contain submitted values, such as a password.

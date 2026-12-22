@@ -21,7 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class HeartbeatController {
 
-    static final String PATH = "/api/v1/heartbeat";
+    public static final String PATH = "/api/v1/heartbeat";
     private static final int DB_CHECK_SECONDS = 3;
 
     private final Environment environment;
