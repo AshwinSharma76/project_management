@@ -49,7 +49,7 @@ class ApiExceptionHandlerTest {
                 .andExpect(jsonPath("$.requestId").isNotEmpty())
                 .andReturn().getResponse().getHeader("X-Request-Id");
 
-        assertThat(output).contains("internal-detail", "[" + requestId + "]", "GET /api/v1/roles -> 500");
+        assertThat(output).contains("internal-detail", "requestId=" + requestId, "GET /api/v1/roles -> 500");
     }
 
     @Test

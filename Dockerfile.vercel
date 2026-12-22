@@ -21,4 +21,8 @@ WORKDIR /app
 
 COPY --from=builder /app/target/*.jar app.jar
 
-CMD ["java", "-jar", "app.jar"]
+# Vercel sends traffic to port 80 unless PORT is set
+ENV PORT=80
+
+# These two flags make startup faster; Vercel gives up after about 28 seconds
+CMD ["java", "-XX:TieredStopAtLevel=1", "-XX:+UseSerialGC", "-jar", "app.jar"]
