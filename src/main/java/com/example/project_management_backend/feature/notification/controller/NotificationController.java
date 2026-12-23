@@ -4,17 +4,23 @@ import com.example.project_management_backend.common.dto.ApiResponse;
 import com.example.project_management_backend.common.dto.ListQuery;
 import com.example.project_management_backend.common.dto.PageResponse;
 import com.example.project_management_backend.feature.notification.dto.NotificationResponse;
+import com.example.project_management_backend.feature.notification.dto.PreferencesRequest;
+import com.example.project_management_backend.feature.notification.dto.PreferencesResponse;
 import com.example.project_management_backend.feature.notification.dto.UnreadCountResponse;
 import com.example.project_management_backend.feature.notification.enums.NotificationType;
+import com.example.project_management_backend.feature.notification.service.NotificationPreferenceService;
 import com.example.project_management_backend.feature.notification.service.NotificationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -26,6 +32,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class NotificationController {
 
     private final NotificationService notificationService;
+    private final NotificationPreferenceService preferenceService;
 
     @Operation(summary = "List your notifications, newest first. Search looks in person, task title and project name. "
             + "Sort: createdAt, actor.")
@@ -39,6 +46,18 @@ public class NotificationController {
             @RequestParam(name = "size", defaultValue = "20") @Min(1) @Max(100) int size) {
         return ApiResponse.success("Notifications fetched",
                 notificationService.listMine(unreadOnly, type, new ListQuery(search, sort, page, size)));
+    }
+
+    @Operation(summary = "How you want to hear about each type: in the app, by email, both or not at all")
+    @GetMapping("/preferences")
+    public ApiResponse<PreferencesResponse> preferences() {
+        return ApiResponse.success("Preferences fetched", preferenceService.mine());
+    }
+
+    @Operation(summary = "Change your preferences. Types that are left out stay as they are.")
+    @PutMapping("/preferences")
+    public ApiResponse<PreferencesResponse> changePreferences(@Valid @RequestBody PreferencesRequest request) {
+        return ApiResponse.success("Preferences updated", preferenceService.changeMine(request));
     }
 
     @Operation(summary = "Number of unread notifications, for the badge on the bell")

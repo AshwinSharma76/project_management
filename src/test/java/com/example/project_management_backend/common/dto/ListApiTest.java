@@ -59,7 +59,7 @@ class ListApiTest {
         member = users.saveAndFlush(new User("Zq Member", "zq.member", "zq.member@example.com", "x", low));
         when(actorProvider.current()).thenReturn(new Actor(owner.getId(), 1, Set.of("USER_VIEW", "ROLE_VIEW",
                 "PROJECT_VIEW", "PROJECT_CREATE", "PROJECT_MEMBER_MANAGE", "TASK_VIEW", "TASK_CREATE", "TASK_COMMENT",
-                "ATTENDANCE_VIEW", "LEAVE_APPROVE", "LEAVE_POLICY_MANAGE", "DEPARTMENT_MANAGE")));
+                "ATTENDANCE_VIEW", "LEAVE_APPROVE", "LEAVE_POLICY_MANAGE", "DEPARTMENT_MANAGE", "ATTENDANCE_APPROVE")));
         project = create("/projects", Map.of("name", "Zq Project"));
         send("/projects/" + project + "/members", Map.of("userIds", List.of(member.getId())))
                 .andExpect(status().isOk());
@@ -97,14 +97,18 @@ class ListApiTest {
         lists.put("/users", "fullName username email role department manager joiningDate createdAt");
         lists.put("/roles", "level name createdAt");
         lists.put("/projects", "name status owner startDate endDate createdAt updatedAt");
-        lists.put("/projects/" + project + "/members", "fullName username role addedAt");
+        lists.put("/projects/" + project + "/members", "fullName username role projectRole addedAt");
+        lists.put("/projects/" + project + "/milestones", "dueDate name createdAt");
+        lists.put("/shifts", "name startTime createdAt");
+        lists.put("/attendance/corrections/my", "createdAt date status");
+        lists.put("/attendance/corrections", "createdAt date status user");
         lists.put("/projects/" + project + "/tasks", tasks + "assignee");
         lists.put("/tasks/my", tasks + "project");
         lists.put("/tasks/" + task + "/comments", "createdAt author");
         lists.put("/projects/" + project + "/activity", "createdAt actor");
         lists.put("/tasks/" + task + "/activity", "createdAt actor");
         lists.put("/notifications", "createdAt actor");
-        lists.put("/attendance", "date user checkInAt checkOutAt");
+        lists.put("/attendance", "date user checkInAt checkOutAt lateMinutes overtimeMinutes");
         lists.put("/leaves/my", "createdAt startDate endDate days status leaveType");
         lists.put("/leaves", "createdAt startDate endDate days status leaveType user");
         lists.put("/departments", "name createdAt");

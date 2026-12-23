@@ -3,17 +3,24 @@ package com.example.project_management_backend.feature.notification.service.impl
 import com.example.project_management_backend.common.dto.ListQuery;
 import com.example.project_management_backend.common.dto.PageResponse;
 import com.example.project_management_backend.common.exception.NotFoundException;
+import com.example.project_management_backend.common.mail.EmailDispatcher;
+import com.example.project_management_backend.common.mail.EmailOutbox;
+import com.example.project_management_backend.common.mail.MailService;
 import com.example.project_management_backend.common.security.Actor;
 import com.example.project_management_backend.common.security.CurrentActorProvider;
 import com.example.project_management_backend.common.util.SortFields;
+import com.example.project_management_backend.feature.attendance.entity.AttendanceCorrection;
+import com.example.project_management_backend.feature.comment.entity.TaskComment;
 import com.example.project_management_backend.feature.leave.entity.LeaveRequest;
 import com.example.project_management_backend.feature.live.dto.LiveEvent;
 import com.example.project_management_backend.feature.live.enums.LiveResource;
 import com.example.project_management_backend.feature.live.service.LiveEventPublisher;
+import com.example.project_management_backend.feature.notification.dto.ChannelPreference;
 import com.example.project_management_backend.feature.notification.dto.NotificationResponse;
 import com.example.project_management_backend.feature.notification.entity.Notification;
 import com.example.project_management_backend.feature.notification.enums.NotificationType;
 import com.example.project_management_backend.feature.notification.repository.NotificationRepository;
+import com.example.project_management_backend.feature.notification.service.NotificationPreferenceService;
 import com.example.project_management_backend.feature.notification.service.NotificationService;
 import com.example.project_management_backend.feature.project.entity.Project;
 import com.example.project_management_backend.feature.project.service.ProjectAccess;
@@ -23,7 +30,9 @@ import com.example.project_management_backend.feature.user.repository.UserReposi
 import java.time.Instant;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -35,48 +44,130 @@ import org.springframework.transaction.annotation.Transactional;
 public class NotificationServiceImpl implements NotificationService {
 
     private static final SortFields SORT = new SortFields("createdAt,desc", "n.id")
-            .value("createdAt", "n.createdAt").text("actor", "n.actor.fullName");
+            .value("createdAt", "n.createdAt").text("actor", "x.fullName");
+    private static final int MAX_SUBJECT = 200;
+    private static final String FOOTER =
+            "\n\nYou can choose which emails you get in your notification settings.\n";
 
     private final NotificationRepository notificationRepository;
     private final UserRepository userRepository;
+    private final NotificationPreferenceService preferenceService;
+    private final MailService mailService;
+    private final EmailOutbox emailOutbox;
+    private final EmailDispatcher emailDispatcher;
     private final CurrentActorProvider currentActorProvider;
     private final LiveEventPublisher livePublisher;
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void taskAssigned(Actor actor, Task task) {
-        notify(actor, task, NotificationType.TASK_ASSIGNED, Set.of(task.getAssignee().getId()));
+        User by = userRepository.findById(actor.userId()).orElseThrow();
+        deliver(List.of(task.getAssignee()), by, NotificationType.TASK_ASSIGNED,
+                user -> new Notification(user, NotificationType.TASK_ASSIGNED, task, by),
+                by.getFullName() + " assigned you a task: " + task.getTitle(), describe(task));
     }
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
-    public void commentAdded(Actor actor, Task task) {
+    public void tasksDueSoon(List<Task> tasks) {
+        for (Task task : tasks) {
+            deliver(List.of(task.getAssignee()), null, NotificationType.TASK_DUE_SOON,
+                    user -> new Notification(user, NotificationType.TASK_DUE_SOON, task, null),
+                    "Due on " + task.getDueDate() + ": " + task.getTitle(), describe(task));
+        }
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void commentAdded(TaskComment comment, User repliedTo) {
+        Task task = comment.getTask();
         Project project = task.getProject();
-        Long assigneeId = task.getAssignee() == null ? null : task.getAssignee().getId();
-        Set<Long> userIds = new LinkedHashSet<>(
-                notificationRepository.findInvolvedMembers(project.getId(), task.getId(), assigneeId));
-        userIds.add(project.getOwner().getId());
-        notify(actor, task, NotificationType.COMMENT_ADDED, userIds);
+        Set<Long> others = new LinkedHashSet<>(notificationRepository.findInvolvedMembers(project.getId(),
+                task.getId(), task.getAssignee() == null ? null : task.getAssignee().getId()));
+        others.add(project.getOwner().getId());
+        List<User> mentions = List.copyOf(comment.getMentions());
+        mentioned(comment, mentions);
+        mentions.forEach(u -> others.remove(u.getId()));
+        // Whoever left the project meanwhile no longer hears of it
+        if (repliedTo != null && !mentions.contains(repliedTo) && (others.remove(repliedTo.getId())
+                || ProjectAccess.canAccessAll(Actor.from(repliedTo)))) {
+            aboutComment(comment, NotificationType.COMMENT_REPLY, List.of(repliedTo), " answered your comment: ");
+        }
+        aboutComment(comment, NotificationType.COMMENT_ADDED, userRepository.findWithRoleByIdIn(others),
+                " commented: ");
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void mentioned(TaskComment comment, List<User> users) {
+        // Taking a mention out and putting it back tells nobody again
+        aboutComment(comment, NotificationType.COMMENT_MENTION,
+                users.stream().filter(comment::markTold).toList(), " mentioned you: ");
+    }
+
+    private void aboutComment(TaskComment comment, NotificationType type, List<User> receivers, String what) {
+        deliver(receivers, comment.getAuthor(), type, user -> new Notification(user, type, comment),
+                comment.getAuthor().getFullName() + what + comment.getTask().getTitle(),
+                comment.getText() + "\n\n" + describe(comment.getTask()));
     }
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void leaveChanged(User actor, LeaveRequest leave, NotificationType type, List<User> receivers) {
-        for (User receiver : receivers) {
-            if (!receiver.getId().equals(actor.getId())) {
-                notificationRepository.save(new Notification(receiver, type, leave, actor));
-                tell(receiver.getId());
-            }
-        }
+        String who = type == NotificationType.LEAVE_REQUESTED ? " asked for leave" : " changed a leave request";
+        deliver(receivers, actor, type, user -> new Notification(user, type, leave, actor),
+                actor.getFullName() + who + ": " + leave.getStatus(),
+                "Employee: " + leave.getUser().getFullName() + "\nLeave: " + leave.getLeaveType().getName() + ", "
+                        + leave.getStartDate() + " to " + leave.getEndDate() + "\nStatus: " + leave.getStatus()
+                        + note(leave.getDecisionNote()));
     }
 
-    private void notify(Actor actor, Task task, NotificationType type, Set<Long> userIds) {
-        for (Long userId : userIds) {
-            if (!userId.equals(actor.userId())) {
-                notificationRepository.save(new Notification(userRepository.getReferenceById(userId), type, task,
-                        userRepository.getReferenceById(actor.userId())));
-                tell(userId);
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void correctionChanged(User actor, AttendanceCorrection correction, NotificationType type,
+            List<User> receivers) {
+        String who = type == NotificationType.CORRECTION_REQUESTED ? " asked for an attendance correction"
+                : " decided on your attendance correction";
+        deliver(receivers, actor, type, user -> new Notification(user, type, correction, actor),
+                actor.getFullName() + who + ": " + correction.getStatus(),
+                "Employee: " + correction.getUser().getFullName() + "\nDate: " + correction.getWorkDate()
+                        + "\nReason: " + correction.getReason() + "\nStatus: " + correction.getStatus()
+                        + note(correction.getDecisionNote()));
+    }
+
+    private static String note(String note) {
+        return note == null ? "" : "\nNote: " + note;
+    }
+
+    private static String describe(Task task) {
+        return "Task: " + task.getTitle() + "\nProject: " + task.getProject().getName()
+                + (task.getDueDate() == null ? "" : "\nDue date: " + task.getDueDate());
+    }
+
+    /** @param actor null for a reminder; otherwise left out when among the receivers */
+    private void deliver(List<User> receivers, User actor, NotificationType type,
+            Function<User, Notification> notification, String subject, String text) {
+        Map<Long, ChannelPreference> channels = receivers.isEmpty() ? Map.of()
+                : preferenceService.channels(type, receivers.stream().map(User::getId).toList());
+        boolean emails = false;
+        for (User receiver : receivers) {
+            ChannelPreference channel = channels.get(receiver.getId());
+            if (actor != null && receiver.getId().equals(actor.getId())) {
+                continue;
             }
+            if (channel.inApp()) {
+                notificationRepository.save(notification.apply(receiver));
+                tell(receiver.getId());
+            }
+            if (channel.email() && receiver.canSignIn() && mailService.isConfigured()) {
+                String line = subject.replaceAll("\\p{Cntrl}+", " ");
+                emailOutbox.add(receiver.getEmail(), line.substring(0, Math.min(line.length(), MAX_SUBJECT)),
+                        "Hello " + receiver.getFullName() + ",\n\n" + text + FOOTER);
+                emails = true;
+            }
+        }
+        if (emails) {
+            emailDispatcher.sendAfterCommit();
         }
     }
 

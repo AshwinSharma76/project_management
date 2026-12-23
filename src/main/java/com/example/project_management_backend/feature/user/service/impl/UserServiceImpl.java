@@ -9,6 +9,8 @@ import com.example.project_management_backend.common.security.Actor;
 import com.example.project_management_backend.common.security.CurrentActorProvider;
 import com.example.project_management_backend.common.security.PermissionCode;
 import com.example.project_management_backend.common.util.SortFields;
+import com.example.project_management_backend.feature.attendance.entity.Shift;
+import com.example.project_management_backend.feature.attendance.repository.ShiftRepository;
 import com.example.project_management_backend.feature.auth.repository.RefreshTokenRepository;
 import com.example.project_management_backend.feature.auth.service.LoginLockService;
 import com.example.project_management_backend.feature.department.entity.Department;
@@ -54,6 +56,7 @@ public class UserServiceImpl implements UserService {
     private final RefreshTokenRepository refreshTokenRepository;
     private final LoginLockService loginLockService;
     private final DepartmentRepository departmentRepository;
+    private final ShiftRepository shiftRepository;
     private final PasswordEncoder passwordEncoder;
     private final CurrentActorProvider currentActorProvider;
     private final LiveEventPublisher livePublisher;
@@ -115,6 +118,9 @@ public class UserServiceImpl implements UserService {
                     user.getManager() == null ? null : user.getManager().getId());
             livePublisher.publish(leave.toDepartment(oldDepartment));
             livePublisher.publish(leave.toDepartment(user.getDepartment()));
+            livePublisher.publish(LiveEvent.of(LiveResource.ATTENDANCE_CORRECTION, null).toUsers(
+                    oldManager == null ? null : oldManager.getId(),
+                    user.getManager() == null ? null : user.getManager().getId()));
         }
         log.info("User employment changed: id={}, departmentId={}, managerId={}, joiningDate={}, byUserId={}",
                 id, request.departmentId(), request.managerId(), request.joiningDate(), actor.userId());
@@ -201,6 +207,7 @@ public class UserServiceImpl implements UserService {
         }
         user.changeEmployment(findDepartment(request.departmentId(), user),
                 findManager(request.managerId(), user), joining);
+        user.changeShift(findShift(request.shiftId(), user));
     }
 
     private Department findDepartment(Long id, User user) {
@@ -213,6 +220,18 @@ public class UserServiceImpl implements UserService {
             throw new ConflictException("Department " + id + " is not active");
         }
         return department;
+    }
+
+    private Shift findShift(Long id, User user) {
+        if (id == null) {
+            return null;
+        }
+        Shift shift = shiftRepository.findById(id)
+                .orElseThrow(() -> new NotFoundException("Shift " + id + " was not found"));
+        if (!shift.isActive() && shift != user.getShift()) {
+            throw new ConflictException("Shift " + id + " is not active");
+        }
+        return shift;
     }
 
     /** A manager has more authority than the user. That also rules out circles. */
