@@ -19,7 +19,7 @@ public record AttendanceCalendarResponse(String month, UserSummary user, Map<Day
      * @param workMode null without a check-in
      */
     public record Day(LocalDate date, DayStatus status, String holiday, List<DayLeave> leave, Instant checkInAt,
-            Instant checkOutAt, WorkMode workMode, int lateMinutes, int overtimeMinutes) {
+            Instant checkOutAt, WorkMode workMode, long breakMinutes, int lateMinutes, int overtimeMinutes) {
     }
 
     /** @param halfDay null for the whole day */

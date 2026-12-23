@@ -40,8 +40,9 @@ public class AttendanceController {
 
     private final AttendanceService attendanceService;
 
-    @Operation(summary = "Start your working day. Once per day, with the time of the server. "
-            + "The body with workMode OFFICE or HOME is optional.")
+    @Operation(summary = "Start your working day, or come back from a break: the time since the last check-out "
+            + "is then a break. With the time of the server. The body with workMode OFFICE or HOME is optional and "
+            + "only counts for the first check-in of the day.")
     @PostMapping("/check-in")
     @ResponseStatus(HttpStatus.CREATED)
     public ApiResponse<AttendanceResponse> checkIn(
@@ -50,7 +51,7 @@ public class AttendanceController {
                 request == null || request.workMode() == null ? WorkMode.OFFICE : request.workMode()));
     }
 
-    @Operation(summary = "End your working day, up to 16 hours after the check-in")
+    @Operation(summary = "Start a break or end your working day, up to 16 hours after the last check-in")
     @PostMapping("/check-out")
     public ApiResponse<AttendanceResponse> checkOut() {
         return ApiResponse.success("Checked out", attendanceService.checkOut());
@@ -100,7 +101,7 @@ public class AttendanceController {
                 attendanceService.list(from, to, userId, workMode, late, new ListQuery(search, sort, page, size)));
     }
 
-    @Operation(summary = "Correct the times of a day, for example after a forgotten check-out")
+    @Operation(summary = "Correct the times and breaks of a day, for example after a forgotten check-out")
     @PatchMapping("/{id}")
     public ApiResponse<AttendanceResponse> correct(
             @PathVariable("id") Long id, @Valid @RequestBody CorrectAttendanceRequest request) {

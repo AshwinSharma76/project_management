@@ -13,6 +13,7 @@ import com.example.project_management_backend.feature.attendance.dto.CorrectionR
 import com.example.project_management_backend.feature.attendance.dto.CorrectionResponse;
 import com.example.project_management_backend.feature.attendance.entity.Attendance;
 import com.example.project_management_backend.feature.attendance.entity.AttendanceCorrection;
+import com.example.project_management_backend.feature.attendance.entity.WorkBreak;
 import com.example.project_management_backend.feature.attendance.enums.CorrectionStatus;
 import com.example.project_management_backend.feature.attendance.enums.WorkMode;
 import com.example.project_management_backend.feature.attendance.repository.AttendanceCorrectionRepository;
@@ -30,6 +31,7 @@ import com.example.project_management_backend.feature.user.entity.User;
 import com.example.project_management_backend.feature.user.repository.UserRepository;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Predicate;
@@ -122,11 +124,14 @@ public class AttendanceCorrectionServiceImpl implements AttendanceCorrectionServ
             throw new BadRequestException("Send checkOutAt: there is no check-out on this day");
         }
         rules.requireValidTimes(recorded != null ? recorded : rules.newDay(user, request.date(), in, mode), in, out);
+        List<WorkBreak> breaks = AttendanceRules.breaks(request.breaks(),
+                recorded == null ? List.of() : recorded.getBreaks(), in, out);
         if (recorded != null && in.equals(recorded.getCheckInAt()) && Objects.equals(out, recorded.getCheckOutAt())
-                && mode == recorded.getWorkMode()) {
+                && breaks.equals(recorded.getBreaks()) && mode == recorded.getWorkMode()) {
             throw new BadRequestException("This is what is already recorded");
         }
-        return new AttendanceCorrection(user, request.date(), in, out, mode, recorded, request.reason().trim());
+        return new AttendanceCorrection(user, request.date(), in, out, breaks, mode, recorded,
+                request.reason().trim());
     }
 
     @Override
@@ -185,10 +190,20 @@ public class AttendanceCorrectionServiceImpl implements AttendanceCorrectionServ
     private void apply(AttendanceCorrection c, User decider) {
         Attendance day = attendanceRepository.findAndLockDay(c.getUser().getId(), c.getWorkDate())
                 .orElseGet(() -> rules.newDay(c.getUser(), c.getWorkDate(), c.getCheckInAt(), c.getWorkMode()));
-        // The user may have checked out after asking
-        Instant out = c.getCheckOutAt() != null || day.getCheckOutAt() == null
-                || !day.getCheckOutAt().isAfter(c.getCheckInAt()) ? c.getCheckOutAt() : day.getCheckOutAt();
-        day.correct(c.getCheckInAt(), out, decider);
+        // The user may have checked out or come back from a break after asking
+        List<WorkBreak> breaks = new ArrayList<>(c.getBreaks());
+        List<WorkBreak> later = day.getBreaks().stream().filter(b -> b.endAt().isAfter(c.getCreatedAt())).toList();
+        Instant out = c.getCheckOutAt();
+        if (!later.isEmpty()) {
+            breaks.addAll(later);
+            if (out != null) {
+                breaks.set(c.getBreaks().size(), new WorkBreak(out, later.get(0).endAt()));
+            }
+            out = day.getCheckOutAt();
+        } else if (out == null && day.getCheckOutAt() != null && day.getCheckOutAt().isAfter(c.getCheckInAt())) {
+            out = day.getCheckOutAt();
+        }
+        day.correct(c.getCheckInAt(), out, AttendanceRules.inside(breaks, c.getCheckInAt(), out), decider);
         day.setWorkMode(c.getWorkMode());
         rules.calculate(day);
         attendanceRepository.saveAndFlush(day);

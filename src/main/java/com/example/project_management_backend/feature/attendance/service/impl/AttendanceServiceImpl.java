@@ -87,11 +87,15 @@ public class AttendanceServiceImpl implements AttendanceService {
         Instant now = Instant.now();
         User user = userRepository.findById(userId).orElseThrow();
         LocalDate today = rules.workDate(user, now);
-        if (attendanceRepository.existsByUserIdAndWorkDate(userId, today)) {
-            throw new ConflictException("You have already checked in today");
+        Optional<Attendance> recorded = attendanceRepository.findAndLockDay(userId, today);
+        if (recorded.isPresent() && recorded.get().getCheckOutAt() == null) {
+            throw new ConflictException("You are already checked in");
         }
-        if (findOpen(userId, now).isPresent()) {
+        if (attendanceRepository.findOpen(userId, now.minus(LONGEST_SHIFT)).isPresent()) {
             throw new ConflictException("Check out of your last shift first");
+        }
+        if (recorded.isPresent()) {
+            return resume(recorded.get(), now);
         }
         Attendance day = rules.newDay(user, today, now, workMode);
         rules.calculate(day);
@@ -102,11 +106,21 @@ public class AttendanceServiceImpl implements AttendanceService {
         return AttendanceResponse.from(day);
     }
 
+    private AttendanceResponse resume(Attendance day, Instant now) {
+        day.resume(now);
+        rules.calculate(day);
+        attendanceRepository.saveAndFlush(day);
+        tell(day);
+        log.info("Checked in after a break: userId={}, date={}, breakMinutes={}",
+                day.getUser().getId(), day.getWorkDate(), day.breakTime().toMinutes());
+        return AttendanceResponse.from(day);
+    }
+
     @Override
     public AttendanceResponse checkOut() {
         Long userId = currentActorProvider.current().userId();
         Instant now = Instant.now();
-        Attendance day = findOpen(userId, now)
+        Attendance day = attendanceRepository.findAndLockOpen(userId, now.minus(LONGEST_SHIFT))
                 .orElseThrow(() -> new ConflictException("You are not checked in"));
         day.checkOut(now);
         rules.calculate(day);
@@ -123,7 +137,7 @@ public class AttendanceServiceImpl implements AttendanceService {
         Instant now = Instant.now();
         User user = userRepository.findById(userId).orElseThrow();
         // The same day a check-in would get now
-        return findOpen(userId, now)
+        return attendanceRepository.findOpen(userId, now.minus(LONGEST_SHIFT))
                 .or(() -> attendanceRepository.findByUserIdAndWorkDate(userId, rules.workDate(user, now)))
                 .map(AttendanceResponse::from)
                 .orElse(null);
@@ -171,7 +185,8 @@ public class AttendanceServiceImpl implements AttendanceService {
             return new AttendanceCalendarResponse.Day(date,
                     statusOf(date, a, slots.size(), holidays.containsKey(date), employedSince), holidays.get(date),
                     dayLeave(slots), a == null ? null : a.getCheckInAt(), a == null ? null : a.getCheckOutAt(),
-                    a == null ? null : a.getWorkMode(), a == null ? 0 : a.getLateMinutes(),
+                    a == null ? null : a.getWorkMode(), a == null ? 0 : a.breakTime().toMinutes(),
+                    a == null ? 0 : a.getLateMinutes(),
                     a == null ? 0 : a.getOvertimeMinutes());
         }).toList();
         Map<DayStatus, Long> totals = new EnumMap<>(DayStatus.class);
@@ -226,24 +241,20 @@ public class AttendanceServiceImpl implements AttendanceService {
         Attendance day = attendanceRepository.findAndLock(id)
                 .orElseThrow(() -> new NotFoundException("Attendance " + id + " was not found"));
         actor.requireAuthorityOver(day.getUser().getRole().getLevel());
-        if (request.checkInAt() == null && request.checkOutAt() == null) {
-            throw new BadRequestException("Send checkInAt, checkOutAt or both");
+        if (request.checkInAt() == null && request.checkOutAt() == null && request.breaks() == null) {
+            throw new BadRequestException("Send checkInAt, checkOutAt or breaks");
         }
         Instant in = request.checkInAt() == null ? day.getCheckInAt() : request.checkInAt();
         Instant out = request.checkOutAt() == null ? day.getCheckOutAt() : request.checkOutAt();
         rules.requireValidTimes(day, in, out);
-        day.correct(in, out, userRepository.findById(actor.userId()).orElseThrow());
+        day.correct(in, out, AttendanceRules.breaks(request.breaks(), day.getBreaks(), in, out),
+                userRepository.findById(actor.userId()).orElseThrow());
         rules.calculate(day);
         attendanceRepository.saveAndFlush(day);
         tell(day);
         log.info("Attendance corrected: id={}, checkInAt={}, checkOutAt={}, byUserId={}",
                 id, in, out, actor.userId());
         return AttendanceResponse.from(day);
-    }
-
-    private Optional<Attendance> findOpen(Long userId, Instant now) {
-        return attendanceRepository.findFirstByUserIdAndCheckOutAtIsNullAndCheckInAtAfterOrderByIdDesc(
-                userId, now.minus(LONGEST_SHIFT));
     }
 
     private void tell(Attendance day) {

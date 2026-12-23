@@ -8,6 +8,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -19,6 +20,7 @@ import com.example.project_management_backend.feature.user.entity.User;
 import com.example.project_management_backend.feature.user.repository.UserRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -200,6 +202,81 @@ class PasswordResetApiTest {
             reset(first, "NewPass@123").andExpect(status().isBadRequest());
         }
         reset(second, "NewPass@123").andExpect(status().isOk());
+    }
+
+    private String token() throws Exception {
+        return json.readTree(login("OldPass@123").andReturn().getResponse().getContentAsString())
+                .at("/data/accessToken").asText();
+    }
+
+    /** @param otp may be null */
+    private ResultActions change(String token, String current, String otp) throws Exception {
+        Map<String, String> body = new HashMap<>(Map.of("currentPassword", current, "newPassword", "NewPass@123"));
+        body.put("otp", otp);
+        return mvc.perform(patch("/api/v1/users/me/password").header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body)));
+    }
+
+    private ResultActions ownOtp(String token) throws Exception {
+        return mvc.perform(post("/api/v1/users/me/password/otp").header("Authorization", "Bearer " + token));
+    }
+
+    @Test
+    void changingTheOwnPasswordNeedsTheOtpToo() throws Exception {
+        String token = token();
+        change(token, "OldPass@123", null).andExpect(status().isBadRequest());
+        ownOtp(token).andExpect(status().isOk()).andExpect(jsonPath("$.message").value("OTP sent to z***@example.com"));
+        String otp = lastOtp();
+        change(token, "OldPass@123", wrong(otp)).andExpect(status().isBadRequest());
+        change(token, "Wrong@1234", otp).andExpect(status().isBadRequest());
+        change(token, "OldPass@123", "12").andExpect(jsonPath("$.errors.otp").exists());
+        change(token, "OldPass@123", otp).andExpect(status().isOk());
+        login("NewPass@123").andExpect(status().isOk());
+        reset(otp, "Another@123").andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void ownOtpDiesAfterFiveWrongAttempts() throws Exception {
+        String token = token();
+        ownOtp(token);
+        String otp = lastOtp();
+        for (int i = 0; i < 5; i++) {
+            change(token, "OldPass@123", wrong(otp)).andExpect(status().isBadRequest());
+        }
+        change(token, "OldPass@123", otp).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void tellsTheLoggedInUserWhenNoOtpWasSent() throws Exception {
+        String token = token();
+        doThrow(new MailSendException("down")).when(mail).send(any(), any(), any());
+        for (int i = 0; i < 5; i++) {
+            ownOtp(token).andExpect(status().isServiceUnavailable());
+        }
+        ownOtp(token).andExpect(status().isTooManyRequests());
+        mvc.perform(post("/api/v1/users/me/password/otp")).andExpect(status().isUnauthorized());
+        when(mail.isConfigured()).thenReturn(false);
+        ownOtp(token).andExpect(status().isServiceUnavailable());
+        change(token, "OldPass@123", null).andExpect(status().isOk());
+    }
+
+    @Test
+    void theOwnEmailNeedsThePasswordAndMustBeFree() throws Exception {
+        users.saveAndFlush(new User("Zq Other", "zq.other", "zq.other@example.com", "x", user.getRole()));
+        String token = token();
+        email(token, "Wrong@1234", "zq.real@example.com").andExpect(status().isBadRequest());
+        email(token, "OldPass@123", "ZQ.other@example.com").andExpect(status().isConflict());
+        email(token, "OldPass@123", "nope").andExpect(jsonPath("$.errors.email").exists());
+        email(token, "OldPass@123", " zq.real@example.com ").andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.email").value("zq.real@example.com"));
+        ownOtp(token).andExpect(status().isOk());
+        verify(mail).send(eq("zq.real@example.com"), any(), any());
+    }
+
+    private ResultActions email(String token, String password, String email) throws Exception {
+        return mvc.perform(patch("/api/v1/users/me/email").header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("currentPassword", password, "email", email))));
     }
 
     @Test

@@ -19,6 +19,7 @@ import com.example.project_management_backend.feature.live.enums.LiveResource;
 import com.example.project_management_backend.feature.live.service.LiveEventPublisher;
 import com.example.project_management_backend.feature.user.repository.UserRepository;
 import java.time.Duration;
+import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -51,9 +52,10 @@ public class ShiftServiceImpl implements ShiftService {
     @Override
     public ShiftResponse create(ShiftRequest request) {
         Actor actor = manager();
-        requireValid(request, NONE);
+        int breakMinutes = Objects.requireNonNullElse(request.breakMinutes(), 0);
+        requireValid(request, breakMinutes, NONE);
         Shift shift = shiftRepository.saveAndFlush(new Shift(request.name(), request.startTime(), request.endTime(),
-                request.graceMinutes()));
+                request.graceMinutes(), breakMinutes));
         tell(shift.getId());
         log.info("Shift created: id={}, byUserId={}", shift.getId(), actor.userId());
         return ShiftResponse.from(shift);
@@ -63,8 +65,9 @@ public class ShiftServiceImpl implements ShiftService {
     public ShiftResponse update(Long id, ShiftRequest request) {
         Actor actor = manager();
         Shift shift = find(id);
-        requireValid(request, id);
-        shift.update(request.name(), request.startTime(), request.endTime(), request.graceMinutes());
+        int breakMinutes = Objects.requireNonNullElse(request.breakMinutes(), shift.getBreakMinutes());
+        requireValid(request, breakMinutes, id);
+        shift.update(request.name(), request.startTime(), request.endTime(), request.graceMinutes(), breakMinutes);
         shiftRepository.saveAndFlush(shift);
         tell(id);
         log.info("Shift updated: id={}, byUserId={}", id, actor.userId());
@@ -116,13 +119,16 @@ public class ShiftServiceImpl implements ShiftService {
                 .orElseThrow(() -> new NotFoundException("Shift " + id + " was not found"));
     }
 
-    private void requireValid(ShiftRequest request, long exceptId) {
+    private void requireValid(ShiftRequest request, int breakMinutes, long exceptId) {
         Duration length = Duration.between(request.startTime(), request.endTime());
         if (length.isNegative()) {
             length = length.plusDays(1);
         }
         if (length.isZero() || length.compareTo(LONGEST) > 0) {
             throw new BadRequestException("A shift must be longer than 0 and not longer than 16 hours");
+        }
+        if (breakMinutes >= length.toMinutes()) {
+            throw new BadRequestException("The break must be shorter than the shift");
         }
         if (shiftRepository.existsByNameIgnoreCaseAndIdNot(request.name(), exceptId)) {
             throw new ConflictException("Shift '" + request.name() + "' already exists");

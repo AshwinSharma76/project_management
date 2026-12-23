@@ -74,7 +74,7 @@ public class RoleServiceImpl implements RoleService {
     @Override
     public RoleResponse update(Long id, RoleRequest request) {
         Actor actor = actorWith(PermissionCode.ROLE_UPDATE);
-        Role role = findManageable(id, actor);
+        Role role = findAndLock(id, actor);
         actor.requireAuthorityOver(request.level());
         if (roleRepository.existsByNameIgnoreCaseAndIdNot(request.name(), id)) {
             throw duplicateName(request.name());
@@ -90,7 +90,7 @@ public class RoleServiceImpl implements RoleService {
     @Override
     public RoleResponse changeStatus(Long id, boolean active) {
         Actor actor = actorWith(PermissionCode.ROLE_STATUS);
-        Role role = findManageable(id, actor);
+        Role role = findAndLock(id, actor);
         if (!active && userRepository.existsByRoleId(id)) {
             throw new ConflictException("Move the users of this role to another role before deactivating it");
         }
@@ -111,11 +111,8 @@ public class RoleServiceImpl implements RoleService {
     @Override
     public List<PermissionResponse> assignPermissions(Long id, Set<Long> permissionIds) {
         Actor actor = actorWith(PermissionCode.ROLE_PERMISSION_MANAGE);
-        Role role = findManageable(id, actor);
-        List<Permission> permissions = permissionRepository.findAllById(permissionIds);
-        if (permissions.size() != permissionIds.size()) {
-            throw new NotFoundException("One or more permissions were not found");
-        }
+        Role role = findAndLock(id, actor);
+        List<Permission> permissions = findPermissions(permissionIds);
         // Nobody can hand out a permission they do not hold themselves.
         permissions.forEach(p -> actor.requirePermission(p.getCode()));
         role.addPermissions(permissions);
@@ -126,15 +123,50 @@ public class RoleServiceImpl implements RoleService {
     }
 
     @Override
+    public List<PermissionResponse> setPermissions(Long id, Set<Long> permissionIds) {
+        Actor actor = actorWith(PermissionCode.ROLE_PERMISSION_MANAGE);
+        Role role = findAndLock(id, actor);
+        List<Permission> permissions = findPermissions(permissionIds);
+        permissions.stream().filter(p -> !role.getPermissions().contains(p))
+                .forEach(p -> actor.requirePermission(p.getCode()));
+        role.setPermissions(permissions);
+        roleRepository.flush();
+        tell(id);
+        log.info("Permissions set: roleId={}, permissionIds={}, byUserId={}", id, permissionIds, actor.userId());
+        return PermissionResponse.from(role.getPermissions());
+    }
+
+    @Override
+    public void delete(Long id) {
+        Actor actor = actorWith(PermissionCode.ROLE_DELETE);
+        Role role = findAndLock(id, actor);
+        if (userRepository.existsByRoleId(id)) {
+            throw new ConflictException("Move the users of this role to another role before deleting it");
+        }
+        roleRepository.delete(role);
+        roleRepository.flush();
+        tell(id);
+        log.info("Role deleted: id={}, byUserId={}", id, actor.userId());
+    }
+
+    @Override
     public void revokePermission(Long id, Long permissionId) {
         Actor actor = actorWith(PermissionCode.ROLE_PERMISSION_MANAGE);
-        Role role = findManageable(id, actor);
+        Role role = findAndLock(id, actor);
         if (!role.removePermission(permissionId)) {
             throw new NotFoundException("Role " + id + " does not have permission " + permissionId);
         }
         roleRepository.flush();
         tell(id);
         log.info("Permission revoked: roleId={}, permissionId={}, byUserId={}", id, permissionId, actor.userId());
+    }
+
+    private List<Permission> findPermissions(Set<Long> ids) {
+        List<Permission> permissions = permissionRepository.findAllById(ids);
+        if (permissions.size() != ids.size()) {
+            throw new NotFoundException("One or more permissions were not found");
+        }
+        return permissions;
     }
 
     /** Everybody: the permissions of the own role may have changed. */
@@ -146,6 +178,12 @@ public class RoleServiceImpl implements RoleService {
         Actor actor = currentActorProvider.current();
         actor.requirePermission(permission);
         return actor;
+    }
+
+    /** For changes: a parallel change of the same role has to wait. */
+    private Role findAndLock(Long id, Actor actor) {
+        roleRepository.lock(id);
+        return findManageable(id, actor);
     }
 
     private Role findManageable(Long id, Actor actor) {

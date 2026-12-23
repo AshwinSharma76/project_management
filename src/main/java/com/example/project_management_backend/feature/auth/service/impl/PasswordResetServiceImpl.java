@@ -2,8 +2,10 @@ package com.example.project_management_backend.feature.auth.service.impl;
 
 import com.example.project_management_backend.common.exception.BadRequestException;
 import com.example.project_management_backend.common.exception.ServiceUnavailableException;
+import com.example.project_management_backend.common.exception.TooManyRequestsException;
 import com.example.project_management_backend.common.filter.RequestLoggingFilter;
 import com.example.project_management_backend.common.mail.MailService;
+import com.example.project_management_backend.common.security.CurrentActorProvider;
 import com.example.project_management_backend.feature.auth.dto.ResetPasswordWithOtpRequest;
 import com.example.project_management_backend.feature.auth.entity.PasswordResetOtp;
 import com.example.project_management_backend.feature.auth.repository.PasswordResetOtpRepository;
@@ -41,6 +43,7 @@ public class PasswordResetServiceImpl implements PasswordResetService {
     private final LoginLockService loginLockService;
     private final PasswordEncoder passwordEncoder;
     private final MailService mailService;
+    private final CurrentActorProvider currentActorProvider;
     private final TransactionTemplate transaction;
     private final Duration otpLifetime;
     private final Duration responseTime;
@@ -48,7 +51,8 @@ public class PasswordResetServiceImpl implements PasswordResetService {
 
     public PasswordResetServiceImpl(UserRepository userRepository, PasswordResetOtpRepository otpRepository,
             RefreshTokenRepository refreshTokenRepository, LoginLockService loginLockService,
-            PasswordEncoder passwordEncoder, MailService mailService, TransactionTemplate transaction,
+            PasswordEncoder passwordEncoder, MailService mailService,
+            CurrentActorProvider currentActorProvider, TransactionTemplate transaction,
             @Value("${app.password-reset.otp-lifetime}") Duration otpLifetime,
             @Value("${app.password-reset.response-time}") Duration responseTime) {
         this.userRepository = userRepository;
@@ -57,6 +61,7 @@ public class PasswordResetServiceImpl implements PasswordResetService {
         this.loginLockService = loginLockService;
         this.passwordEncoder = passwordEncoder;
         this.mailService = mailService;
+        this.currentActorProvider = currentActorProvider;
         this.transaction = transaction;
         this.otpLifetime = otpLifetime;
         this.responseTime = responseTime;
@@ -69,12 +74,12 @@ public class PasswordResetServiceImpl implements PasswordResetService {
     /** Not transactional as a whole: a slow mail server must not hold a database connection. */
     @Override
     public void requestOtp(String email) {
-        if (!mailService.isConfigured()) {
+        if (!isAvailable()) {
             throw new ServiceUnavailableException(
                     "Password reset by email is not set up. Ask an administrator to reset your password.");
         }
         Instant answerAt = Instant.now().plus(responseTime);
-        IssuedOtp issued = transaction.execute(status -> issueOtp(email).orElse(null));
+        IssuedOtp issued = transaction.execute(status -> issueOtpFor(email).orElse(null));
         if (issued != null) {
             String requestId = MDC.get(RequestLoggingFilter.REQUEST_ID);
             CompletableFuture.runAsync(() -> {
@@ -89,8 +94,31 @@ public class PasswordResetServiceImpl implements PasswordResetService {
         waitUntil(answerAt);
     }
 
+    @Override
+    public boolean isAvailable() {
+        return mailService.isConfigured();
+    }
+
+    /** The user is known, so problems are told, and the answer waits until the email is on its way. */
+    @Override
+    public String requestOwnOtp() {
+        Long userId = currentActorProvider.current().userId();
+        if (!isAvailable()) {
+            throw new ServiceUnavailableException("No email account is set up on the server");
+        }
+        IssuedOtp issued = transaction.execute(status ->
+                issueOtp(userRepository.findById(userId).orElseThrow()).orElse(null));
+        if (issued == null) {
+            throw new TooManyRequestsException("Too many OTPs. Please try again later.");
+        }
+        if (!sendOtp(issued)) {
+            throw new ServiceUnavailableException("The email could not be sent. Please try again later.");
+        }
+        return issued.email().replaceFirst("(?<=^.).*(?=@)", "***");
+    }
+
     /** In the background, so that a slow mail server does not delay the answer for known addresses only. */
-    private void sendOtp(IssuedOtp issued) {
+    private boolean sendOtp(IssuedOtp issued) {
         try {
             mailService.send(issued.email(), "Your OTP to reset your password", """
                     Hello %s,
@@ -100,20 +128,27 @@ public class PasswordResetServiceImpl implements PasswordResetService {
                     It is valid for %d minutes and works once.
                     If you did not ask for it, ignore this email. Your password stays as it is.
                     """.formatted(issued.fullName(), issued.otp(), otpLifetime.toMinutes()));
-            log.info("Password reset OTP sent: userId={}", issued.userId());
+            log.info("Password OTP sent: userId={}", issued.userId());
+            return true;
         } catch (RuntimeException e) {
-            // Nobody waits for the result, so whatever goes wrong must be logged here
-            log.error("Password reset email failed: userId={}", issued.userId(), e);
+            // After a forgotten password nobody waits for the result, so whatever goes wrong must be logged here
+            log.error("Password OTP email failed: userId={}", issued.userId(), e);
+            return false;
         }
     }
 
-    private Optional<IssuedOtp> issueOtp(String email) {
+    private Optional<IssuedOtp> issueOtpFor(String email) {
         Optional<User> found = findActiveUser(email);
         if (found.isEmpty()) {
             log.info("Password reset OTP requested for an unknown or inactive account");
             return Optional.empty();
         }
-        User user = found.get();
+        return issueOtp(found.get());
+    }
+
+    /** @return empty when the user asked too often */
+    private Optional<IssuedOtp> issueOtp(User user) {
+        userRepository.lock(user.getId()); // parallel requests are counted one by one
         Instant now = Instant.now();
         Instant dayAgo = now.minus(Duration.ofDays(1));
         otpRepository.deleteOlderThan(user.getId(), dayAgo);
@@ -131,13 +166,28 @@ public class PasswordResetServiceImpl implements PasswordResetService {
     @Override
     @Transactional(noRollbackFor = BadRequestException.class)
     public void resetPassword(ResetPasswordWithOtpRequest request) {
-        Optional<PasswordResetOtp> usable = findActiveUser(request.email())
+        User user = verify(findActiveUser(request.email()), request.otp());
+        user.changePasswordHash(passwordEncoder.encode(request.newPassword()));
+        userRepository.saveAndFlush(user);
+        refreshTokenRepository.revokeAllOfUser(user.getId());
+        loginLockService.unlock(user.getId());
+        log.info("Password reset by OTP: userId={}", user.getId());
+    }
+
+    @Override
+    @Transactional(noRollbackFor = BadRequestException.class)
+    public void useOtp(User user, String otp) {
+        verify(Optional.of(user), otp);
+    }
+
+    private User verify(Optional<User> owner, String otp) {
+        Optional<PasswordResetOtp> usable = owner
                 .flatMap(u -> otpRepository.findFirstByUserIdOrderByIdDesc(u.getId()))
                 .filter(o -> o.getExpiresAt().isAfter(Instant.now()))
                 .filter(o -> o.getWrongAttempts() < MAX_WRONG_ATTEMPTS);
         // Always compare a hash, so the response time does not reveal whether there is an OTP
         boolean matches = passwordEncoder.matches(
-                request.otp(), usable.map(PasswordResetOtp::getOtpHash).orElse(unknownOtpHash));
+                otp, usable.map(PasswordResetOtp::getOtpHash).orElse(unknownOtpHash));
         if (usable.isEmpty() || !matches) {
             usable.ifPresent(PasswordResetOtp::addWrongAttempt);
             log.warn("Password reset refused: {}", usable.map(o -> "wrong OTP, attempt " + o.getWrongAttempts()
@@ -146,11 +196,7 @@ public class PasswordResetServiceImpl implements PasswordResetService {
         }
         User user = usable.get().getUser();
         otpRepository.deleteAllOfUser(user.getId());
-        user.changePasswordHash(passwordEncoder.encode(request.newPassword()));
-        userRepository.saveAndFlush(user);
-        refreshTokenRepository.revokeAllOfUser(user.getId());
-        loginLockService.unlock(user.getId());
-        log.info("Password reset by OTP: userId={}", user.getId());
+        return user;
     }
 
     private Optional<User> findActiveUser(String email) {

@@ -3,7 +3,9 @@ package com.example.project_management_backend.feature.user.entity;
 import com.example.project_management_backend.feature.attendance.entity.Shift;
 import com.example.project_management_backend.feature.department.entity.Department;
 import com.example.project_management_backend.feature.role.entity.Role;
+import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
+import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
@@ -11,9 +13,12 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
+import jakarta.persistence.MapKeyColumn;
 import jakarta.persistence.Table;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.HashMap;
+import java.util.Map;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -48,6 +53,13 @@ public class User {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "role_id")
     private Role role;
+
+    /** Permission codes given to (true) or taken from (false) this user, whatever the role says. */
+    @ElementCollection
+    @CollectionTable(name = "user_permissions", joinColumns = @JoinColumn(name = "user_id"))
+    @MapKeyColumn(name = "permission_code", length = 50)
+    @Column(name = "given", nullable = false)
+    private Map<String, Boolean> access = new HashMap<>();
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "department_id")
@@ -102,6 +114,14 @@ public class User {
 
     public void changeRole(Role role) {
         this.role = role;
+    }
+
+    public void changeAccess(Map<String, Boolean> access) {
+        if (!this.access.equals(access)) {
+            this.access.keySet().retainAll(access.keySet());
+            this.access.putAll(access);
+            updatedAt = Instant.now(); // Hibernate does not refresh it when only the other table changes
+        }
     }
 
     public void changePasswordHash(String passwordHash) {
