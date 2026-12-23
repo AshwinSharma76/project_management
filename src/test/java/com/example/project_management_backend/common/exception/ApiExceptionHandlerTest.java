@@ -39,6 +39,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.MediaType;
 import org.springframework.orm.jpa.JpaSystemException;
 import org.springframework.security.access.AccessDeniedException;
@@ -131,6 +132,12 @@ class ApiExceptionHandlerTest {
         mvc.perform(get("/api/v1/roles"))
                 .andExpect(status().isConflict())
                 .andExpect(content().string(not(containsString("uk_roles_name"))));
+    }
+
+    @Test
+    void aRowDeletedAtTheSameMomentIsConflict() throws Exception {
+        when(roleService.list(any(), any())).thenThrow(new OptimisticLockingFailureException("row"));
+        mvc.perform(get("/api/v1/roles")).andExpect(status().isConflict());
     }
 
     @Test

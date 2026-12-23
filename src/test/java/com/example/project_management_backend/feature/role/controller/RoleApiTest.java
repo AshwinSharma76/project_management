@@ -1,6 +1,7 @@
 package com.example.project_management_backend.feature.role.controller;
 
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.hasItem;
@@ -21,6 +22,8 @@ import com.example.project_management_backend.feature.permission.entity.Permissi
 import com.example.project_management_backend.feature.permission.repository.PermissionRepository;
 import com.example.project_management_backend.feature.role.entity.Role;
 import com.example.project_management_backend.feature.role.repository.RoleRepository;
+import com.example.project_management_backend.feature.user.entity.User;
+import com.example.project_management_backend.feature.user.repository.UserRepository;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeEach;
@@ -45,6 +48,7 @@ class RoleApiTest {
     @Autowired MockMvc mvc;
     @Autowired RoleRepository roles;
     @Autowired PermissionRepository permissions;
+    @Autowired UserRepository users;
     @MockitoBean CurrentActorProvider actorProvider;
 
     Role peer;
@@ -155,6 +159,37 @@ class RoleApiTest {
         mvc.perform(get(url)).andExpect(status().isOk()).andExpect(jsonPath("$.data", hasSize(0)));
         mvc.perform(delete(url + "/" + id)).andExpect(status().isNotFound());
         mvc.perform(json(post(url), "{\"permissionIds\":[-1]}")).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void replacesAllPermissions() throws Exception {
+        String url = "/api/v1/roles/" + lower.getId() + "/permissions";
+        long view = permissionId("USER_VIEW");
+        long create = permissionId("USER_CREATE");
+        long update = permissionId("USER_UPDATE");
+        mvc.perform(json(put(url), "{\"permissionIds\":[" + view + "," + create + "]}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(2));
+        mvc.perform(json(put(url), "{\"permissionIds\":[-1]}")).andExpect(status().isNotFound());
+        actAsAdminWith(Set.of("ROLE_PERMISSION_MANAGE", "USER_UPDATE"));
+        mvc.perform(json(put(url), "{\"permissionIds\":[" + view + "," + update + "]}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[*].code", containsInAnyOrder("USER_VIEW", "USER_UPDATE")));
+        mvc.perform(json(put(url), "{\"permissionIds\":[" + create + "]}")).andExpect(status().isForbidden());
+        mvc.perform(json(put(url), "{\"permissionIds\":[]}")).andExpect(jsonPath("$.data").isEmpty());
+    }
+
+    @Test
+    void deletesARoleWithoutUsers() throws Exception {
+        String url = "/api/v1/roles/" + lower.getId();
+        mvc.perform(json(post(url + "/permissions"), "{\"permissionIds\":[" + permissionId("USER_VIEW") + "]}"))
+                .andExpect(status().isOk());
+        User user = users.saveAndFlush(new User("Zq Role", "zq.role", "zq.role@example.com", "x", lower));
+        mvc.perform(delete(url)).andExpect(status().isConflict());
+        users.delete(user);
+        mvc.perform(delete("/api/v1/roles/" + peer.getId())).andExpect(status().isForbidden());
+        mvc.perform(delete(url)).andExpect(status().isOk());
+        mvc.perform(get(url)).andExpect(status().isNotFound());
+        actAsAdminWith(Set.of("ROLE_STATUS"));
+        mvc.perform(delete(url)).andExpect(status().isForbidden());
     }
 
     @Test

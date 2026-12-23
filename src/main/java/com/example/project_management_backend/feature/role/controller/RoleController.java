@@ -8,6 +8,7 @@ import com.example.project_management_backend.feature.role.dto.AssignPermissions
 import com.example.project_management_backend.feature.role.dto.RoleRequest;
 import com.example.project_management_backend.feature.role.dto.RoleResponse;
 import com.example.project_management_backend.feature.role.dto.RoleStatusRequest;
+import com.example.project_management_backend.feature.role.dto.SetPermissionsRequest;
 import com.example.project_management_backend.feature.role.service.RoleService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -68,17 +69,31 @@ public class RoleController {
         return ApiResponse.success("Role updated", roleService.update(id, request));
     }
 
-    @Operation(summary = "Activate or deactivate a role")
+    @Operation(summary = "Activate or deactivate a role. Without users only (409).")
     @PatchMapping("/{id}/status")
     public ApiResponse<RoleResponse> changeStatus(@PathVariable("id") Long id, @Valid @RequestBody RoleStatusRequest request) {
         return ApiResponse.success(
                 request.active() ? "Role activated" : "Role deactivated", roleService.changeStatus(id, request.active()));
     }
 
+    @Operation(summary = "Delete a role for good. Without users only (409).")
+    @DeleteMapping("/{id}")
+    public ApiResponse<Void> delete(@PathVariable("id") Long id) {
+        roleService.delete(id);
+        return ApiResponse.success("Role deleted", null);
+    }
+
     @Operation(summary = "List the permissions of a role")
     @GetMapping("/{id}/permissions")
     public ApiResponse<List<PermissionResponse>> permissions(@PathVariable("id") Long id) {
         return ApiResponse.success("Role permissions fetched", roleService.permissions(id));
+    }
+
+    @Operation(summary = "Replace all permissions of a role. You can only add permissions you hold.")
+    @PutMapping("/{id}/permissions")
+    public ApiResponse<List<PermissionResponse>> setPermissions(
+            @PathVariable("id") Long id, @Valid @RequestBody SetPermissionsRequest request) {
+        return ApiResponse.success("Permissions saved", roleService.setPermissions(id, request.permissionIds()));
     }
 
     @Operation(summary = "Assign permissions to a role. You can only assign permissions you hold.")

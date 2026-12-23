@@ -2,7 +2,9 @@ package com.example.project_management_backend.feature.attendance.entity;
 
 import com.example.project_management_backend.feature.attendance.enums.WorkMode;
 import com.example.project_management_backend.feature.user.entity.User;
+import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
+import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -12,12 +14,17 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
+import jakarta.persistence.OrderBy;
 import jakarta.persistence.Table;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.BatchSize;
 import org.hibernate.annotations.DynamicUpdate;
 
 /** One working day of one user. */
@@ -40,10 +47,18 @@ public class Attendance {
     @Column(nullable = false, updatable = false)
     private LocalDate workDate;
 
+    /** The first check-in of the day. */
     @Column(nullable = false)
     private Instant checkInAt;
 
+    /** The last check-out; null while the user is working. */
     private Instant checkOutAt;
+
+    @ElementCollection
+    @CollectionTable(name = "attendance_breaks", joinColumns = @JoinColumn(name = "attendance_id"))
+    @OrderBy("startAt")
+    @BatchSize(size = 100)
+    private List<WorkBreak> breaks = new ArrayList<>();
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
@@ -59,6 +74,10 @@ public class Attendance {
 
     @Column(nullable = false)
     private int graceMinutes;
+
+    /** Break that is part of the shift. */
+    @Column(nullable = false)
+    private int plannedBreakMinutes;
 
     /** A weekend or a holiday: nobody is late, and all work is overtime. */
     @Column(nullable = false)
@@ -91,11 +110,13 @@ public class Attendance {
         this.dayOff = dayOff;
     }
 
-    public void plan(String shiftName, Instant shiftStartAt, Instant shiftEndAt, int graceMinutes) {
+    public void plan(String shiftName, Instant shiftStartAt, Instant shiftEndAt, int graceMinutes,
+            int plannedBreakMinutes) {
         this.shiftName = shiftName;
         this.shiftStartAt = shiftStartAt;
         this.shiftEndAt = shiftEndAt;
         this.graceMinutes = graceMinutes;
+        this.plannedBreakMinutes = plannedBreakMinutes;
     }
 
     public void setResult(int lateMinutes, int overtimeMinutes) {
@@ -107,9 +128,25 @@ public class Attendance {
         this.checkOutAt = time;
     }
 
-    public void correct(Instant checkInAt, Instant checkOutAt, User correctedBy) {
+    /** Back at work: the time since the last check-out was a break. */
+    public void resume(Instant time) {
+        if (checkOutAt.isBefore(time)) {
+            breaks.add(new WorkBreak(checkOutAt, time));
+        }
+        this.checkOutAt = null;
+    }
+
+    public Duration breakTime() {
+        return breaks.stream().map(WorkBreak::length).reduce(Duration.ZERO, Duration::plus);
+    }
+
+    public void correct(Instant checkInAt, Instant checkOutAt, List<WorkBreak> breaks, User correctedBy) {
         this.checkInAt = checkInAt;
         this.checkOutAt = checkOutAt;
+        if (!breaks.equals(this.breaks)) { // in this order: a list of Hibernate only equals itself
+            this.breaks.clear();
+            this.breaks.addAll(breaks);
+        }
         this.correctedBy = correctedBy;
     }
 }

@@ -21,8 +21,20 @@ public interface AttendanceRepository extends JpaRepository<Attendance, Long> {
 
     Optional<Attendance> findByUserIdAndWorkDate(Long userId, LocalDate workDate);
 
-    Optional<Attendance> findFirstByUserIdAndCheckOutAtIsNullAndCheckInAtAfterOrderByIdDesc(
-            Long userId, Instant time);
+    boolean existsByUserIdAndWorkDateAndCheckOutAtAfter(Long userId, LocalDate workDate, Instant time);
+
+    String OPEN = "select a from Attendance a where a.user.id = :userId and a.checkOutAt is null "
+            + "and (a.checkInAt > :after or exists (select 1 from Attendance d join d.breaks b "
+            + "where d = a and b.endAt > :after)) order by a.id desc limit 1";
+
+    /** The day without a check-out whose last check-in is after this time. */
+    @Query(OPEN)
+    Optional<Attendance> findOpen(@Param("userId") Long userId, @Param("after") Instant after);
+
+    /** Waits for a parallel change of the same day, then shows its result. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query(OPEN)
+    Optional<Attendance> findAndLockOpen(@Param("userId") Long userId, @Param("after") Instant after);
 
     /** Waits for a parallel change of the same day, then shows its result. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)

@@ -24,5 +24,11 @@ public interface RoleService {
 
     List<PermissionResponse> assignPermissions(Long id, Set<Long> permissionIds);
 
+    /** Replaces all permissions of the role. */
+    List<PermissionResponse> setPermissions(Long id, Set<Long> permissionIds);
+
+    /** Only without users. */
+    void delete(Long id);
+
     void revokePermission(Long id, Long permissionId);
 }

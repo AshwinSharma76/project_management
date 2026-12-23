@@ -2,6 +2,7 @@ package com.example.project_management_backend.feature.user.service;
 
 import com.example.project_management_backend.common.dto.ListQuery;
 import com.example.project_management_backend.common.dto.PageResponse;
+import com.example.project_management_backend.feature.user.dto.ChangeOwnEmailRequest;
 import com.example.project_management_backend.feature.user.dto.ChangeOwnPasswordRequest;
 import com.example.project_management_backend.feature.user.dto.CreateUserRequest;
 import com.example.project_management_backend.feature.user.dto.EmploymentRequest;
@@ -28,5 +29,8 @@ public interface UserService {
     void resetPassword(Long id, String newPassword);
 
     /** Needs no permission: everybody may change their own password. */
+    /** Where OTPs and notifications go. Needs the current password. */
+    UserResponse changeOwnEmail(ChangeOwnEmailRequest request);
+
     void changeOwnPassword(ChangeOwnPasswordRequest request);
 }

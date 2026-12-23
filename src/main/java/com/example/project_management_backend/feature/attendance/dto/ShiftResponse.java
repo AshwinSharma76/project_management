@@ -12,10 +12,11 @@ import java.time.LocalTime;
 public record ShiftResponse(Long id, String name,
         @Schema(type = "string", example = "09:30:00") LocalTime startTime,
         @Schema(type = "string", example = "18:30:00") LocalTime endTime, boolean endsNextDay, int graceMinutes,
-        boolean defaultShift, boolean active, Instant createdAt, Instant updatedAt) {
+        int breakMinutes, boolean defaultShift, boolean active, Instant createdAt, Instant updatedAt) {
 
     public static ShiftResponse from(Shift s) {
         return new ShiftResponse(s.getId(), s.getName(), s.getStartTime(), s.getEndTime(), s.endsNextDay(),
-                s.getGraceMinutes(), s.isDefaultShift(), s.isActive(), s.getCreatedAt(), s.getUpdatedAt());
+                s.getGraceMinutes(), s.getBreakMinutes(), s.isDefaultShift(), s.isActive(),
+                s.getCreatedAt(), s.getUpdatedAt());
     }
 }

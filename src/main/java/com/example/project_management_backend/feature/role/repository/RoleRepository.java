@@ -1,14 +1,21 @@
 package com.example.project_management_backend.feature.role.repository;
 
 import com.example.project_management_backend.feature.role.entity.Role;
+import jakarta.persistence.LockModeType;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface RoleRepository extends JpaRepository<Role, Long> {
+
+    /** Makes a parallel change of the same role wait. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select r.id from Role r where r.id = :id")
+    Optional<Long> lock(@Param("id") Long id);
 
     Optional<Role> findByNameIgnoreCase(String name);
 

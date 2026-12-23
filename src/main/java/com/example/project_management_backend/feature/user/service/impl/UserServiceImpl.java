@@ -13,6 +13,7 @@ import com.example.project_management_backend.feature.attendance.entity.Shift;
 import com.example.project_management_backend.feature.attendance.repository.ShiftRepository;
 import com.example.project_management_backend.feature.auth.repository.RefreshTokenRepository;
 import com.example.project_management_backend.feature.auth.service.LoginLockService;
+import com.example.project_management_backend.feature.auth.service.PasswordResetService;
 import com.example.project_management_backend.feature.department.entity.Department;
 import com.example.project_management_backend.feature.department.repository.DepartmentRepository;
 import com.example.project_management_backend.feature.live.dto.LiveEvent;
@@ -20,6 +21,7 @@ import com.example.project_management_backend.feature.live.enums.LiveResource;
 import com.example.project_management_backend.feature.live.service.LiveEventPublisher;
 import com.example.project_management_backend.feature.role.entity.Role;
 import com.example.project_management_backend.feature.role.repository.RoleRepository;
+import com.example.project_management_backend.feature.user.dto.ChangeOwnEmailRequest;
 import com.example.project_management_backend.feature.user.dto.ChangeOwnPasswordRequest;
 import com.example.project_management_backend.feature.user.dto.CreateUserRequest;
 import com.example.project_management_backend.feature.user.dto.EmploymentRequest;
@@ -55,6 +57,7 @@ public class UserServiceImpl implements UserService {
     private final RoleRepository roleRepository;
     private final RefreshTokenRepository refreshTokenRepository;
     private final LoginLockService loginLockService;
+    private final PasswordResetService passwordResetService;
     private final DepartmentRepository departmentRepository;
     private final ShiftRepository shiftRepository;
     private final PasswordEncoder passwordEncoder;
@@ -163,15 +166,38 @@ public class UserServiceImpl implements UserService {
     }
 
     @Override
+    public UserResponse changeOwnEmail(ChangeOwnEmailRequest request) {
+        User user = findSelf(request.currentPassword());
+        requireFreeLogins(user.getUsername(), request.email(), user.getId());
+        user.update(user.getFullName(), user.getUsername(), request.email());
+        userRepository.saveAndFlush(user);
+        tell(user, user.getRole().getLevel());
+        log.info("Own email changed: userId={}", user.getId());
+        return UserResponse.from(user);
+    }
+
+    /** A wrong OTP must stay counted, so it does not roll back. */
+    @Override
+    @Transactional(noRollbackFor = BadRequestException.class)
     public void changeOwnPassword(ChangeOwnPasswordRequest request) {
-        Actor actor = currentActorProvider.current();
-        User user = userRepository.findWithRoleById(actor.userId()).orElseThrow();
-        if (!passwordEncoder.matches(request.currentPassword(), user.getPasswordHash())) {
-            log.warn("Password change refused, current password is wrong: userId={}", actor.userId());
-            throw new BadRequestException("Current password is wrong");
+        User user = findSelf(request.currentPassword());
+        if (passwordResetService.isAvailable()) {
+            if (request.otp() == null) {
+                throw new BadRequestException("Ask for an OTP first and send it with the new password");
+            }
+            passwordResetService.useOtp(user, request.otp());
         }
         setPassword(user, request.newPassword());
-        log.info("Own password changed: userId={}", actor.userId());
+        log.info("Own password changed: userId={}", user.getId());
+    }
+
+    private User findSelf(String currentPassword) {
+        User user = userRepository.findWithRoleById(currentActorProvider.current().userId()).orElseThrow();
+        if (!passwordEncoder.matches(currentPassword, user.getPasswordHash())) {
+            log.warn("Change of the own account refused, current password is wrong: userId={}", user.getId());
+            throw new BadRequestException("Current password is wrong");
+        }
+        return user;
     }
 
     /** Ends all sessions, so somebody who knew the old password cannot stay logged in. */

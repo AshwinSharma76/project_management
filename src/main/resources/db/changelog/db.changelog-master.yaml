@@ -29,3 +29,7 @@ databaseChangeLog:
       file: db/changelog/changes/014-shifts-corrections.sql
   - include:
       file: db/changelog/changes/015-notification-channels.sql
+  - include:
+      file: db/changelog/changes/016-attendance-breaks.sql
+  - include:
+      file: db/changelog/changes/017-access.sql

@@ -10,8 +10,27 @@ import org.springframework.security.access.AccessDeniedException;
 public record Actor(Long userId, int level, Set<String> permissions) {
 
     public static Actor from(User user) {
-        return new Actor(user.getId(), user.getRole().getLevel(), user.getRole().getPermissions().stream()
-                .map(Permission::getCode).collect(Collectors.toUnmodifiableSet()));
+        return new Actor(user.getId(), user.getRole().getLevel(), permissionsOf(user));
+    }
+
+    /**
+     * The administrator has every permission, always. Everybody else has those of the role, changed by what was given
+     * to or taken from this user.
+     */
+    private static Set<String> permissionsOf(User user) {
+        if (user.getRole().isAdministrator()) {
+            return PermissionCode.ALL;
+        }
+        Set<String> codes = user.getRole().getPermissions().stream().map(Permission::getCode)
+                .collect(Collectors.toSet());
+        user.getAccess().forEach((code, given) -> {
+            if (given) {
+                codes.add(code);
+            } else {
+                codes.remove(code);
+            }
+        });
+        return Set.copyOf(codes);
     }
 
     public void requirePermission(String code) {

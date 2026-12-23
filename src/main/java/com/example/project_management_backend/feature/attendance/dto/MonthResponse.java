@@ -10,7 +10,7 @@ import java.util.Objects;
  * @param workedMinutes sum of all days with a check-out
  */
 public record MonthResponse(String month, int daysPresent, long daysFromHome, long daysLate, long workedMinutes,
-        long overtimeMinutes, List<AttendanceResponse> days) {
+        long breakMinutes, long overtimeMinutes, List<AttendanceResponse> days) {
 
     public static MonthResponse from(YearMonth month, List<AttendanceResponse> days) {
         long minutes = days.stream().map(AttendanceResponse::workedMinutes)
@@ -18,6 +18,7 @@ public record MonthResponse(String month, int daysPresent, long daysFromHome, lo
         return new MonthResponse(month.toString(), days.size(),
                 days.stream().filter(d -> d.workMode() == WorkMode.HOME).count(),
                 days.stream().filter(d -> d.lateMinutes() > 0).count(), minutes,
+                days.stream().mapToLong(AttendanceResponse::breakMinutes).sum(),
                 days.stream().mapToLong(AttendanceResponse::overtimeMinutes).sum(), days);
     }
 }
