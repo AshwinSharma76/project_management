@@ -82,7 +82,7 @@ public class UserAccessServiceImpl implements UserAccessService {
     }
 
     private User findManageable(Long id, Actor actor) {
-        User user = userRepository.findWithRoleById(id)
+        User user = userRepository.findWithRoleById(id).filter(u -> !u.getRole().isAdministrator())
                 .orElseThrow(() -> new NotFoundException("User " + id + " was not found"));
         actor.requireAuthorityOver(user.getRole().getLevel());
         return user;

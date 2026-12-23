@@ -116,7 +116,7 @@ class UserAccessApiTest {
         mvc.perform(put("/api/v1/users/" + worker.getId() + "/permissions")
                 .contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errors.given").exists());
-        set(admin, List.of(), ids("USER_VIEW")).andExpect(status().isForbidden());
+        set(admin, List.of(), ids("USER_VIEW")).andExpect(status().isNotFound());
     }
 
     @Test

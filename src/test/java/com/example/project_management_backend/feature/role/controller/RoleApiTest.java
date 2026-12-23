@@ -1,5 +1,6 @@
 package com.example.project_management_backend.feature.role.controller;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.everyItem;
@@ -18,12 +19,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.example.project_management_backend.common.security.Actor;
 import com.example.project_management_backend.common.security.CurrentActorProvider;
+import com.example.project_management_backend.common.security.PermissionCode;
 import com.example.project_management_backend.feature.permission.entity.Permission;
 import com.example.project_management_backend.feature.permission.repository.PermissionRepository;
 import com.example.project_management_backend.feature.role.entity.Role;
 import com.example.project_management_backend.feature.role.repository.RoleRepository;
 import com.example.project_management_backend.feature.user.entity.User;
 import com.example.project_management_backend.feature.user.repository.UserRepository;
+import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeEach;
@@ -227,5 +230,13 @@ class RoleApiTest {
     @Test
     void unknownRoleIsNotFound() throws Exception {
         mvc.perform(get("/api/v1/roles/-1")).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void everyPermissionIsExplainedInASentence() {
+        List<Permission> all = permissions.findAll();
+        assertThat(all).extracting(Permission::getCode).containsExactlyInAnyOrderElementsOf(PermissionCode.ALL);
+        assertThat(all).extracting(Permission::getDescription).doesNotHaveDuplicates()
+                .allMatch(d -> d.matches("[A-Z].{35,}\\."), "a sentence that says what the user may do");
     }
 }

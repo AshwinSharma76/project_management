@@ -162,6 +162,7 @@ public class AttendanceServiceImpl implements AttendanceService {
             actor.requirePermission(PermissionCode.ATTENDANCE_VIEW);
         }
         User user = userRepository.findWithRoleById(own ? actor.userId() : userId)
+                .filter(u -> own || !u.getRole().isAdministrator())
                 .orElseThrow(() -> new NotFoundException("User " + userId + " was not found"));
         if (!own) {
             actor.requireAuthorityOver(user.getRole().getLevel());

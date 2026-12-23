@@ -29,7 +29,7 @@ import org.hibernate.annotations.UpdateTimestamp;
 public class Role {
 
     /** Only the administrator is above everybody. Nobody can create, change or give away a role of this level. */
-    private static final int ADMINISTRATOR_LEVEL = 1;
+    public static final int ADMINISTRATOR_LEVEL = 1;
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

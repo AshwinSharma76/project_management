@@ -18,6 +18,9 @@ public interface NotificationService {
     /** Tells the assignee. */
     void taskAssigned(Actor actor, Task task);
 
+    /** Tells the new assignee of all these tasks, with a single email. */
+    void tasksHandedOver(Actor actor, User assignee, List<Task> tasks);
+
     /** Tells every assignee that the task has to be done soon. */
     void tasksDueSoon(List<Task> tasks);
 

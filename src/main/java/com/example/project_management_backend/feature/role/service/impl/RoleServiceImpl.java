@@ -186,8 +186,9 @@ public class RoleServiceImpl implements RoleService {
         return findManageable(id, actor);
     }
 
+    /** The role of the administrator is treated as if it did not exist, also for the administrator. */
     private Role findManageable(Long id, Actor actor) {
-        Role role = roleRepository.findById(id)
+        Role role = roleRepository.findById(id).filter(r -> !r.isAdministrator())
                 .orElseThrow(() -> new NotFoundException("Role " + id + " was not found"));
         actor.requireAuthorityOver(role.getLevel());
         return role;
