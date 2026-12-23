@@ -7,3 +7,5 @@ databaseChangeLog:
       file: db/changelog/changes/003-users-refresh-tokens.sql
   - include:
       file: db/changelog/changes/004-projects.sql
+  - include:
+      file: db/changelog/changes/005-tasks-comments.sql

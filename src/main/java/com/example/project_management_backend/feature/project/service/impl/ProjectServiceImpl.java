@@ -16,23 +16,24 @@ import com.example.project_management_backend.feature.project.entity.ProjectMemb
 import com.example.project_management_backend.feature.project.enums.ProjectStatus;
 import com.example.project_management_backend.feature.project.repository.ProjectMemberRepository;
 import com.example.project_management_backend.feature.project.repository.ProjectRepository;
+import com.example.project_management_backend.feature.project.service.ProjectAccess;
 import com.example.project_management_backend.feature.project.service.ProjectService;
+import com.example.project_management_backend.feature.task.repository.TaskRepository;
 import com.example.project_management_backend.feature.user.entity.User;
 import com.example.project_management_backend.feature.user.repository.UserRepository;
+import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Two questions decide every action: does the role have the permission, and is this one of the actor's projects?
- * Seeing a project takes being its owner or a member. Changing it, or its team, takes being its owner.
- * PROJECT_VIEW_ALL counts as both for every project.
+ * {@link ProjectAccess} answers the second one.
  */
 @Slf4j
 @Service
@@ -43,6 +44,8 @@ public class ProjectServiceImpl implements ProjectService {
     private final ProjectRepository projectRepository;
     private final ProjectMemberRepository memberRepository;
     private final UserRepository userRepository;
+    private final TaskRepository taskRepository;
+    private final ProjectAccess projectAccess;
     private final CurrentActorProvider currentActorProvider;
 
     @Override
@@ -64,7 +67,7 @@ public class ProjectServiceImpl implements ProjectService {
         Actor actor = actorWith(PermissionCode.PROJECT_VIEW);
         PageRequest pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt", "id"));
         return PageResponse.from(projectRepository
-                .search(canAccessAll(actor), actor.userId(), archived, status, ownerId,
+                .search(ProjectAccess.canAccessAll(actor), actor.userId(), archived, status, ownerId,
                         SearchText.toLikePattern(search), pageable)
                 .map(ProjectResponse::from));
     }
@@ -72,14 +75,15 @@ public class ProjectServiceImpl implements ProjectService {
     @Transactional(readOnly = true)
     @Override
     public ProjectResponse get(Long id) {
-        return ProjectResponse.from(findVisible(id, actorWith(PermissionCode.PROJECT_VIEW)));
+        return ProjectResponse.from(projectAccess.findVisible(id, actorWith(PermissionCode.PROJECT_VIEW)));
     }
 
     @Override
     public ProjectResponse update(Long id, ProjectRequest request) {
         Actor actor = actorWith(PermissionCode.PROJECT_UPDATE);
-        Project project = findEditable(id, actor);
+        Project project = projectAccess.findEditable(id, actor);
         requireValidDates(request);
+        User oldOwner = project.getOwner();
         boolean sameOwner = request.ownerId() == null || project.isOwnedBy(request.ownerId());
         User owner = sameOwner ? project.getOwner() : findAssignableUser(request.ownerId(), actor);
         ProjectStatus status = request.status() == null ? project.getStatus() : request.status();
@@ -87,13 +91,17 @@ public class ProjectServiceImpl implements ProjectService {
         projectRepository.saveAndFlush(project);
         log.info("Project updated: id={}, ownerId={}, status={}, byUserId={}",
                 id, owner.getId(), status, actor.userId());
-        return ProjectResponse.from(project);
+        ProjectResponse response = ProjectResponse.from(project);
+        if (!sameOwner && !memberRepository.existsByProjectIdAndUserId(id, oldOwner.getId())) {
+            taskRepository.unassignOpenTasks(id, oldOwner.getId(), Instant.now());
+        }
+        return response;
     }
 
     @Override
     public ProjectResponse changeArchived(Long id, boolean archived) {
         Actor actor = actorWith(PermissionCode.PROJECT_ARCHIVE);
-        Project project = findManaged(id, actor);
+        Project project = projectAccess.findManaged(id, actor);
         project.setArchived(archived);
         projectRepository.saveAndFlush(project);
         log.info("Project archive changed: id={}, archived={}, byUserId={}", id, archived, actor.userId());
@@ -103,14 +111,14 @@ public class ProjectServiceImpl implements ProjectService {
     @Transactional(readOnly = true)
     @Override
     public List<ProjectMemberResponse> members(Long id) {
-        findVisible(id, actorWith(PermissionCode.PROJECT_VIEW));
+        projectAccess.findVisible(id, actorWith(PermissionCode.PROJECT_VIEW));
         return listMembers(id);
     }
 
     @Override
     public List<ProjectMemberResponse> addMembers(Long id, Set<Long> userIds) {
         Actor actor = actorWith(PermissionCode.PROJECT_MEMBER_MANAGE);
-        Project project = findEditable(id, actor);
+        Project project = projectAccess.findEditable(id, actor);
         for (Long userId : userIds) {
             User user = findAssignableUser(userId, actor);
             if (!memberRepository.existsByProjectIdAndUserId(id, userId)) {
@@ -125,12 +133,15 @@ public class ProjectServiceImpl implements ProjectService {
     @Override
     public void removeMember(Long id, Long userId) {
         Actor actor = actorWith(PermissionCode.PROJECT_MEMBER_MANAGE);
-        findEditable(id, actor);
+        Project project = projectAccess.findEditable(id, actor);
         ProjectMember member = memberRepository.findByProjectIdAndUserId(id, userId)
                 .orElseThrow(() -> new NotFoundException("User " + userId + " is not in the team of project " + id));
         requireSelfOrBelow(member.getUser(), actor);
         memberRepository.delete(member);
         memberRepository.flush();
+        if (!project.isOwnedBy(userId)) {
+            taskRepository.unassignOpenTasks(id, userId, Instant.now());
+        }
         log.info("Project member removed: projectId={}, userId={}, byUserId={}", id, userId, actor.userId());
     }
 
@@ -138,40 +149,6 @@ public class ProjectServiceImpl implements ProjectService {
         Actor actor = currentActorProvider.current();
         actor.requirePermission(permission);
         return actor;
-    }
-
-    private static boolean canAccessAll(Actor actor) {
-        return actor.permissions().contains(PermissionCode.PROJECT_VIEW_ALL);
-    }
-
-    private Project find(Long id) {
-        return projectRepository.findWithOwnerById(id)
-                .orElseThrow(() -> new NotFoundException("Project " + id + " was not found"));
-    }
-
-    private Project findVisible(Long id, Actor actor) {
-        Project project = find(id);
-        if (!canAccessAll(actor) && !project.isOwnedBy(actor.userId())
-                && !memberRepository.existsByProjectIdAndUserId(id, actor.userId())) {
-            throw new AccessDeniedException("You are not part of this project");
-        }
-        return project;
-    }
-
-    private Project findManaged(Long id, Actor actor) {
-        Project project = find(id);
-        if (!canAccessAll(actor) && !project.isOwnedBy(actor.userId())) {
-            throw new AccessDeniedException("Only the project owner can do this");
-        }
-        return project;
-    }
-
-    private Project findEditable(Long id, Actor actor) {
-        Project project = findManaged(id, actor);
-        if (project.isArchived()) {
-            throw new ConflictException("Project is archived. Restore it before changing it.");
-        }
-        return project;
     }
 
     /** Hierarchy rule: work can go to yourself or to somebody below your own level. */
