@@ -11,7 +11,7 @@ import org.springframework.security.access.AccessDeniedException;
 
 class ActorTest {
 
-    private final Actor admin = new Actor(2, Set.of("ROLE_VIEW"));
+    private final Actor admin = new Actor(1L, 2, Set.of("ROLE_VIEW"));
 
     @ParameterizedTest
     @ValueSource(ints = {3, 4, 100})

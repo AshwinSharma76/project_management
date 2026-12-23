@@ -1,10 +1,18 @@
 package com.example.project_management_backend.access;
 
+import com.example.project_management_backend.permission.Permission;
+import com.example.project_management_backend.user.User;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.security.access.AccessDeniedException;
 
 /** Who is making the request: their authority level (lower number = higher authority) and permissions. */
-public record Actor(int level, Set<String> permissions) {
+public record Actor(Long userId, int level, Set<String> permissions) {
+
+    public static Actor from(User user) {
+        return new Actor(user.getId(), user.getRole().getLevel(), user.getRole().getPermissions().stream()
+                .map(Permission::getCode).collect(Collectors.toUnmodifiableSet()));
+    }
 
     public void requirePermission(String code) {
         if (!permissions.contains(code)) {

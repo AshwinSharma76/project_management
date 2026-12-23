@@ -14,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.example.project_management_backend.access.SecurityConfig;
+import com.example.project_management_backend.auth.AuthService;
 import com.example.project_management_backend.role.RoleController;
 import com.example.project_management_backend.role.RoleService;
 import jakarta.servlet.RequestDispatcher;
@@ -27,6 +28,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -34,9 +36,11 @@ import org.springframework.test.web.servlet.MockMvc;
 @WebMvcTest({RoleController.class, ApiErrorController.class})
 @Import(SecurityConfig.class)
 @ExtendWith(OutputCaptureExtension.class)
+@WithMockUser
 class ApiExceptionHandlerTest {
 
     @Autowired MockMvc mvc;
+    @MockitoBean AuthService authService;
     @MockitoBean RoleService roleService;
 
     @Test

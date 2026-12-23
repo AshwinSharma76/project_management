@@ -37,6 +37,11 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         return rejected(HttpStatus.CONFLICT, e);
     }
 
+    @ExceptionHandler(UnauthorizedException.class)
+    ResponseEntity<ApiResponse<Void>> unauthorized(UnauthorizedException e) {
+        return rejected(HttpStatus.UNAUTHORIZED, e);
+    }
+
     @ExceptionHandler(AccessDeniedException.class)
     ResponseEntity<ApiResponse<Void>> denied(AccessDeniedException e) {
         return rejected(HttpStatus.FORBIDDEN, e);
