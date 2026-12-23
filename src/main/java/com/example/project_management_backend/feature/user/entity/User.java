@@ -1,5 +1,6 @@
 package com.example.project_management_backend.feature.user.entity;
 
+import com.example.project_management_backend.feature.department.entity.Department;
 import com.example.project_management_backend.feature.role.entity.Role;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -11,6 +12,7 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.time.LocalDate;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -46,6 +48,17 @@ public class User {
     @JoinColumn(name = "role_id")
     private Role role;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "department_id")
+    private Department department;
+
+    /** Decides on the leave of this user. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "manager_id")
+    private User manager;
+
+    private LocalDate joiningDate;
+
     @Column(nullable = false)
     private boolean active = true;
 
@@ -69,6 +82,12 @@ public class User {
         this.fullName = fullName;
         this.username = username;
         this.email = email;
+    }
+
+    public void changeEmployment(Department department, User manager, LocalDate joiningDate) {
+        this.department = department;
+        this.manager = manager;
+        this.joiningDate = joiningDate;
     }
 
     public void changeRole(Role role) {

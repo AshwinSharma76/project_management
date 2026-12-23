@@ -33,9 +33,9 @@ public interface AttendanceRepository extends JpaRepository<Attendance, Long> {
 
     /** @param level only users with a greater level number */
     @EntityGraph(attributePaths = {"user", "correctedBy"})
-    @Query("select a from Attendance a where a.user.role.level > :level "
-            + "and a.workDate between :from and :to and (:userId is null or a.user.id = :userId) "
-            + "order by a.workDate desc, a.user.fullName, a.id")
+    @Query("select a from Attendance a join a.user u where u.role.level > :level "
+            + "and a.workDate between :from and :to and (:userId is null or u.id = :userId) "
+            + "and (lower(u.fullName) like :pattern escape '!' or lower(u.username) like :pattern escape '!')")
     Page<Attendance> search(@Param("level") int level, @Param("from") LocalDate from, @Param("to") LocalDate to,
-            @Param("userId") Long userId, Pageable pageable);
+            @Param("userId") Long userId, @Param("pattern") String pattern, Pageable pageable);
 }

@@ -1,10 +1,12 @@
 package com.example.project_management_backend.feature.user.controller;
 
 import com.example.project_management_backend.common.dto.ApiResponse;
+import com.example.project_management_backend.common.dto.ListQuery;
 import com.example.project_management_backend.common.dto.PageResponse;
 import com.example.project_management_backend.feature.user.dto.ChangeOwnPasswordRequest;
 import com.example.project_management_backend.feature.user.dto.ChangeRoleRequest;
 import com.example.project_management_backend.feature.user.dto.CreateUserRequest;
+import com.example.project_management_backend.feature.user.dto.EmploymentRequest;
 import com.example.project_management_backend.feature.user.dto.ResetPasswordRequest;
 import com.example.project_management_backend.feature.user.dto.UserRequest;
 import com.example.project_management_backend.feature.user.dto.UserResponse;
@@ -43,15 +45,19 @@ public class UserController {
         return ApiResponse.success("User created", userService.create(request));
     }
 
-    @Operation(summary = "List users below your own level. Search looks in full name, username and email.")
+    @Operation(summary = "List users below your own level. Search looks in full name, username and email. "
+            + "Sort: fullName, username, email, role, department, manager, joiningDate, createdAt.")
     @GetMapping
     public ApiResponse<PageResponse<UserResponse>> list(
             @RequestParam(name = "search", required = false) String search,
             @RequestParam(name = "roleId", required = false) Long roleId,
+            @RequestParam(name = "departmentId", required = false) Long departmentId,
             @RequestParam(name = "active", required = false) Boolean active,
+            @RequestParam(name = "sort", required = false) String sort,
             @RequestParam(name = "page", defaultValue = "0") @Min(0) @Max(PageResponse.MAX_PAGE) int page,
             @RequestParam(name = "size", defaultValue = "20") @Min(1) @Max(100) int size) {
-        return ApiResponse.success("Users fetched", userService.list(search, roleId, active, page, size));
+        return ApiResponse.success("Users fetched",
+                userService.list(roleId, departmentId, active, new ListQuery(search, sort, page, size)));
     }
 
     @Operation(summary = "Get one user")
@@ -64,6 +70,13 @@ public class UserController {
     @PutMapping("/{id}")
     public ApiResponse<UserResponse> update(@PathVariable("id") Long id, @Valid @RequestBody UserRequest request) {
         return ApiResponse.success("User updated", userService.update(id, request));
+    }
+
+    @Operation(summary = "Set department, reporting manager and joining date. Left out values are removed.")
+    @PutMapping("/{id}/employment")
+    public ApiResponse<UserResponse> changeEmployment(
+            @PathVariable("id") Long id, @Valid @RequestBody EmploymentRequest request) {
+        return ApiResponse.success("User employment updated", userService.changeEmployment(id, request));
     }
 
     @Operation(summary = "Give a user another active role below your own level")

@@ -3,6 +3,7 @@ package com.example.project_management_backend.feature.project.repository;
 import com.example.project_management_backend.feature.project.dto.ProjectStatusCount;
 import com.example.project_management_backend.feature.project.entity.Project;
 import com.example.project_management_backend.feature.project.enums.ProjectStatus;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
@@ -23,15 +24,21 @@ public interface ProjectRepository extends JpaRepository<Project, Long> {
      * @param pattern see SearchText
      */
     @EntityGraph(attributePaths = "owner")
-    @Query("select p from Project p where (:viewAll = true or p.owner.id = :userId "
+    @Query("select p from Project p join p.owner o where (:viewAll = true or o.id = :userId "
             + "or exists (select m.id from ProjectMember m where m.project = p and m.user.id = :userId)) "
             + "and p.archived = :archived "
             + "and (:status is null or p.status = :status) "
-            + "and (:ownerId is null or p.owner.id = :ownerId) "
+            + "and (:ownerId is null or o.id = :ownerId) "
             + "and (lower(p.name) like :pattern escape '!' or lower(p.description) like :pattern escape '!')")
     Page<Project> search(@Param("viewAll") boolean viewAll, @Param("userId") Long userId,
             @Param("archived") boolean archived, @Param("status") ProjectStatus status,
             @Param("ownerId") Long ownerId, @Param("pattern") String pattern, Pageable pageable);
+
+    /** Those of the users who own the project or are in its team. */
+    @Query("select u.id from User u where u.id in :userIds "
+            + "and (exists (select p.id from Project p where p.id = :projectId and p.owner = u) "
+            + "or exists (select m.id from ProjectMember m where m.project.id = :projectId and m.user = u))")
+    List<Long> findParticipants(@Param("projectId") Long projectId, @Param("userIds") Collection<Long> userIds);
 
     /** Counts what {@link #search} would list, without archived projects. */
     @Query("select new com.example.project_management_backend.feature.project.dto.ProjectStatusCount("

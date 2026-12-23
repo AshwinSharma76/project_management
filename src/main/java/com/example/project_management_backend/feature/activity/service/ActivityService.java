@@ -1,5 +1,6 @@
 package com.example.project_management_backend.feature.activity.service;
 
+import com.example.project_management_backend.common.dto.ListQuery;
 import com.example.project_management_backend.common.dto.PageResponse;
 import com.example.project_management_backend.common.security.Actor;
 import com.example.project_management_backend.feature.activity.dto.ActivityResponse;
@@ -17,7 +18,7 @@ public interface ActivityService {
     /** Same as above for something that happened to a task. */
     void record(Actor actor, Task task, ActivityType type, List<Change> changes);
 
-    PageResponse<ActivityResponse> listForProject(Long projectId, int page, int size);
+    PageResponse<ActivityResponse> listForProject(Long projectId, ActivityType type, ListQuery query);
 
-    PageResponse<ActivityResponse> listForTask(Long taskId, int page, int size);
+    PageResponse<ActivityResponse> listForTask(Long taskId, ActivityType type, ListQuery query);
 }

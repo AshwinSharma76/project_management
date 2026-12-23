@@ -108,9 +108,9 @@ class RoleApiTest {
     void listsOnlyRolesBelowOwnLevel() throws Exception {
         mvc.perform(get("/api/v1/roles"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[*].level", everyItem(greaterThan(2))))
-                .andExpect(jsonPath("$.data[*].name", hasItem("Test Lower")))
-                .andExpect(jsonPath("$.data[*].name", not(hasItem("Test Peer"))));
+                .andExpect(jsonPath("$.data.items[*].level", everyItem(greaterThan(2))))
+                .andExpect(jsonPath("$.data.items[*].name", hasItem("Test Lower")))
+                .andExpect(jsonPath("$.data.items[*].name", not(hasItem("Test Peer"))));
     }
 
     @Test

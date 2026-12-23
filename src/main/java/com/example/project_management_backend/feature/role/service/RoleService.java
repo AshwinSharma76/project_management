@@ -1,5 +1,7 @@
 package com.example.project_management_backend.feature.role.service;
 
+import com.example.project_management_backend.common.dto.ListQuery;
+import com.example.project_management_backend.common.dto.PageResponse;
 import com.example.project_management_backend.feature.permission.dto.PermissionResponse;
 import com.example.project_management_backend.feature.role.dto.RoleRequest;
 import com.example.project_management_backend.feature.role.dto.RoleResponse;
@@ -10,7 +12,7 @@ public interface RoleService {
 
     RoleResponse create(RoleRequest request);
 
-    List<RoleResponse> list();
+    PageResponse<RoleResponse> list(Boolean active, ListQuery query);
 
     RoleResponse get(Long id);
 

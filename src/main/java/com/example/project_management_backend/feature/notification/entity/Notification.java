@@ -1,5 +1,6 @@
 package com.example.project_management_backend.feature.notification.entity;
 
+import com.example.project_management_backend.feature.leave.entity.LeaveRequest;
 import com.example.project_management_backend.feature.notification.enums.NotificationType;
 import com.example.project_management_backend.feature.task.entity.Task;
 import com.example.project_management_backend.feature.user.entity.User;
@@ -39,9 +40,14 @@ public class Notification {
     @Column(nullable = false, length = 40)
     private NotificationType type;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    /** Either this or leaveRequest is set. */
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "task_id")
     private Task task;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "leave_request_id")
+    private LeaveRequest leaveRequest;
 
     /** Who caused it. */
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -53,6 +59,13 @@ public class Notification {
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
+
+    public Notification(User user, NotificationType type, LeaveRequest leaveRequest, User actor) {
+        this.user = user;
+        this.type = type;
+        this.leaveRequest = leaveRequest;
+        this.actor = actor;
+    }
 
     public Notification(User user, NotificationType type, Task task, User actor) {
         this.user = user;

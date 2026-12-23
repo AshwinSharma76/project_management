@@ -1,5 +1,6 @@
 package com.example.project_management_backend.feature.user.service.impl;
 
+import com.example.project_management_backend.common.dto.ListQuery;
 import com.example.project_management_backend.common.dto.PageResponse;
 import com.example.project_management_backend.common.exception.BadRequestException;
 import com.example.project_management_backend.common.exception.ConflictException;
@@ -7,22 +8,27 @@ import com.example.project_management_backend.common.exception.NotFoundException
 import com.example.project_management_backend.common.security.Actor;
 import com.example.project_management_backend.common.security.CurrentActorProvider;
 import com.example.project_management_backend.common.security.PermissionCode;
-import com.example.project_management_backend.common.util.SearchText;
+import com.example.project_management_backend.common.util.SortFields;
 import com.example.project_management_backend.feature.auth.repository.RefreshTokenRepository;
 import com.example.project_management_backend.feature.auth.service.LoginLockService;
+import com.example.project_management_backend.feature.department.entity.Department;
+import com.example.project_management_backend.feature.department.repository.DepartmentRepository;
+import com.example.project_management_backend.feature.live.dto.LiveEvent;
+import com.example.project_management_backend.feature.live.enums.LiveResource;
+import com.example.project_management_backend.feature.live.service.LiveEventPublisher;
 import com.example.project_management_backend.feature.role.entity.Role;
 import com.example.project_management_backend.feature.role.repository.RoleRepository;
 import com.example.project_management_backend.feature.user.dto.ChangeOwnPasswordRequest;
 import com.example.project_management_backend.feature.user.dto.CreateUserRequest;
+import com.example.project_management_backend.feature.user.dto.EmploymentRequest;
 import com.example.project_management_backend.feature.user.dto.UserRequest;
 import com.example.project_management_backend.feature.user.dto.UserResponse;
 import com.example.project_management_backend.feature.user.entity.User;
 import com.example.project_management_backend.feature.user.repository.UserRepository;
 import com.example.project_management_backend.feature.user.service.UserService;
+import java.time.LocalDate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,32 +44,40 @@ import org.springframework.transaction.annotation.Transactional;
 public class UserServiceImpl implements UserService {
 
     private static final long NOBODY = -1;
+    private static final SortFields SORT = new SortFields("fullName", "u.id")
+            .text("fullName", "u.fullName").text("username", "u.username").text("email", "u.email")
+            .value("role", "r.level").text("department", "d.name").text("manager", "m.fullName")
+            .optional("joiningDate", "u.joiningDate").value("createdAt", "u.createdAt");
 
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
     private final RefreshTokenRepository refreshTokenRepository;
     private final LoginLockService loginLockService;
+    private final DepartmentRepository departmentRepository;
     private final PasswordEncoder passwordEncoder;
     private final CurrentActorProvider currentActorProvider;
+    private final LiveEventPublisher livePublisher;
 
     @Override
     public UserResponse create(CreateUserRequest request) {
         Actor actor = actorWith(PermissionCode.USER_CREATE);
         Role role = findAssignableRole(request.roleId(), actor);
         requireFreeLogins(request.username(), request.email(), NOBODY);
-        User user = userRepository.saveAndFlush(new User(request.fullName(), request.username(), request.email(),
-                passwordEncoder.encode(request.password()), role));
+        User user = new User(request.fullName(), request.username(), request.email(),
+                passwordEncoder.encode(request.password()), role);
+        setEmployment(user, request.employment());
+        userRepository.saveAndFlush(user);
+        tell(user, role.getLevel());
         log.info("User created: id={}, roleId={}, byUserId={}", user.getId(), role.getId(), actor.userId());
         return UserResponse.from(user);
     }
 
     @Transactional(readOnly = true)
     @Override
-    public PageResponse<UserResponse> list(String search, Long roleId, Boolean active, int page, int size) {
+    public PageResponse<UserResponse> list(Long roleId, Long departmentId, Boolean active, ListQuery query) {
         Actor actor = actorWith(PermissionCode.USER_VIEW);
-        PageRequest pageable = PageRequest.of(page, size, Sort.by("fullName", "id"));
         return PageResponse.from(userRepository
-                .search(actor.level(), roleId, active, SearchText.toLikePattern(search), pageable)
+                .search(actor.level(), roleId, departmentId, active, query.pattern(), query.pageable(SORT))
                 .map(UserResponse::from));
     }
 
@@ -80,7 +94,30 @@ public class UserServiceImpl implements UserService {
         requireFreeLogins(request.username(), request.email(), id);
         user.update(request.fullName(), request.username(), request.email());
         userRepository.saveAndFlush(user);
+        tell(user, user.getRole().getLevel());
         log.info("User updated: id={}, byUserId={}", id, actor.userId());
+        return UserResponse.from(user);
+    }
+
+    @Override
+    public UserResponse changeEmployment(Long id, EmploymentRequest request) {
+        Actor actor = actorWith(PermissionCode.USER_UPDATE);
+        User user = findManageable(id, actor);
+        User oldManager = user.getManager();
+        Department oldDepartment = user.getDepartment();
+        setEmployment(user, request);
+        userRepository.saveAndFlush(user);
+        tell(user, user.getRole().getLevel());
+        if (oldManager != user.getManager() || oldDepartment != user.getDepartment()) {
+            // Their leave moves to another inbox and another calendar
+            LiveEvent leave = LiveEvent.of(LiveResource.LEAVE, null).toUsers(id,
+                    oldManager == null ? null : oldManager.getId(),
+                    user.getManager() == null ? null : user.getManager().getId());
+            livePublisher.publish(leave.toDepartment(oldDepartment));
+            livePublisher.publish(leave.toDepartment(user.getDepartment()));
+        }
+        log.info("User employment changed: id={}, departmentId={}, managerId={}, joiningDate={}, byUserId={}",
+                id, request.departmentId(), request.managerId(), request.joiningDate(), actor.userId());
         return UserResponse.from(user);
     }
 
@@ -89,10 +126,11 @@ public class UserServiceImpl implements UserService {
         Actor actor = actorWith(PermissionCode.USER_UPDATE);
         User user = findManageable(id, actor);
         Role role = findAssignableRole(roleId, actor);
-        Long oldRoleId = user.getRole().getId();
+        Role oldRole = user.getRole();
         user.changeRole(role);
         userRepository.saveAndFlush(user);
-        log.info("User role changed: id={}, roleId={}->{}, byUserId={}", id, oldRoleId, roleId, actor.userId());
+        tell(user, Math.max(oldRole.getLevel(), role.getLevel()));
+        log.info("User role changed: id={}, roleId={}->{}, byUserId={}", id, oldRole.getId(), roleId, actor.userId());
         return UserResponse.from(user);
     }
 
@@ -106,6 +144,7 @@ public class UserServiceImpl implements UserService {
         if (!active) {
             refreshTokenRepository.revokeAllOfUser(id);
         }
+        tell(user, user.getRole().getLevel());
         log.info("User status changed: id={}, active={}, byUserId={}", id, active, actor.userId());
         return response;
     }
@@ -137,6 +176,11 @@ public class UserServiceImpl implements UserService {
         loginLockService.unlock(user.getId());
     }
 
+    private void tell(User user, int level) {
+        livePublisher.publish(LiveEvent.of(LiveResource.USER, user.getId()).toUsers(user.getId())
+                .toPermissionAbove(PermissionCode.USER_VIEW, level));
+    }
+
     private Actor actorWith(String permission) {
         Actor actor = currentActorProvider.current();
         actor.requirePermission(permission);
@@ -148,6 +192,43 @@ public class UserServiceImpl implements UserService {
                 .orElseThrow(() -> new NotFoundException("User " + id + " was not found"));
         actor.requireAuthorityOver(user.getRole().getLevel());
         return user;
+    }
+
+    private void setEmployment(User user, EmploymentRequest request) {
+        LocalDate joining = request.joiningDate();
+        if (joining != null && (joining.getYear() < 1950 || joining.isAfter(LocalDate.now().plusYears(1)))) {
+            throw new BadRequestException("The joining date must be between 1950 and one year from now");
+        }
+        user.changeEmployment(findDepartment(request.departmentId(), user),
+                findManager(request.managerId(), user), joining);
+    }
+
+    private Department findDepartment(Long id, User user) {
+        if (id == null) {
+            return null;
+        }
+        Department department = departmentRepository.findById(id)
+                .orElseThrow(() -> new NotFoundException("Department " + id + " was not found"));
+        if (!department.isActive() && department != user.getDepartment()) {
+            throw new ConflictException("Department " + id + " is not active");
+        }
+        return department;
+    }
+
+    /** A manager has more authority than the user. That also rules out circles. */
+    private User findManager(Long id, User user) {
+        if (id == null) {
+            return null;
+        }
+        User manager = userRepository.findWithRoleById(id)
+                .orElseThrow(() -> new NotFoundException("User " + id + " was not found"));
+        if (manager.getRole().getLevel() >= user.getRole().getLevel()) {
+            throw new ConflictException("The manager must have a higher role than the user");
+        }
+        if (!manager.canSignIn() && manager != user.getManager()) {
+            throw new ConflictException("User " + id + " is not active");
+        }
+        return manager;
     }
 
     private Role findAssignableRole(Long roleId, Actor actor) {
