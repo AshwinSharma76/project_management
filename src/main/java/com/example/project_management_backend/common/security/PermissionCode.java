@@ -20,6 +20,15 @@ public final class PermissionCode {
     public static final String PROJECT_ARCHIVE = "PROJECT_ARCHIVE";
     public static final String PROJECT_MEMBER_MANAGE = "PROJECT_MEMBER_MANAGE";
 
+    public static final String TASK_VIEW = "TASK_VIEW";
+    public static final String TASK_CREATE = "TASK_CREATE";
+    public static final String TASK_UPDATE = "TASK_UPDATE";
+    public static final String TASK_STATUS = "TASK_STATUS";
+    public static final String TASK_COMMENT = "TASK_COMMENT";
+
+    public static final String ATTENDANCE_VIEW = "ATTENDANCE_VIEW";
+    public static final String ATTENDANCE_MANAGE = "ATTENDANCE_MANAGE";
+
     private PermissionCode() {
     }
 }

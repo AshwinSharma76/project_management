@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -26,19 +27,22 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+import org.springframework.web.servlet.HandlerExceptionResolver;
 
 @Configuration
 public class SecurityConfig {
 
     /** Reachable without a token. Everything else, including new endpoints, needs one. */
     public static final String[] PUBLIC_API = {
-        HeartbeatController.PATH, "/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/logout"};
+        HeartbeatController.PATH, "/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/logout",
+        "/api/v1/auth/forgot-password", "/api/v1/auth/reset-password"};
     private static final String[] PUBLIC_PAGES = {
         "/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**", "/error"};
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, AuthService authService,
-            AuthenticationEntryPoint authenticationEntryPoint) throws Exception {
+            AuthenticationEntryPoint authenticationEntryPoint,
+            @Qualifier("handlerExceptionResolver") HandlerExceptionResolver exceptionResolver) throws Exception {
         return http
                 // Tokens travel in a header, never in a cookie, so CSRF does not apply
                 .csrf(AbstractHttpConfigurer::disable)
@@ -52,7 +56,8 @@ public class SecurityConfig {
                         .requestMatchers(PUBLIC_PAGES).permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(e -> e.authenticationEntryPoint(authenticationEntryPoint))
-                .addFilterBefore(new JwtAuthenticationFilter(authService), UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(new JwtAuthenticationFilter(authService, exceptionResolver),
+                        UsernamePasswordAuthenticationFilter.class)
                 .build();
     }
 

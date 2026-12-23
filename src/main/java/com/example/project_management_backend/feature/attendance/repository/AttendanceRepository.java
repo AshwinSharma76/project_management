@@ -1,0 +1,41 @@
+package com.example.project_management_backend.feature.attendance.repository;
+
+import com.example.project_management_backend.feature.attendance.entity.Attendance;
+import jakarta.persistence.LockModeType;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+public interface AttendanceRepository extends JpaRepository<Attendance, Long> {
+
+    boolean existsByUserIdAndWorkDate(Long userId, LocalDate workDate);
+
+    Optional<Attendance> findByUserIdAndWorkDate(Long userId, LocalDate workDate);
+
+    Optional<Attendance> findFirstByUserIdAndCheckOutAtIsNullAndCheckInAtAfterOrderByIdDesc(
+            Long userId, Instant time);
+
+    /** Waits for a parallel change of the same day, then shows its result. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select a from Attendance a where a.id = :id")
+    Optional<Attendance> findAndLock(@Param("id") Long id);
+
+    @EntityGraph(attributePaths = {"user", "correctedBy"})
+    List<Attendance> findByUserIdAndWorkDateBetweenOrderByWorkDateAsc(Long userId, LocalDate from, LocalDate to);
+
+    /** @param level only users with a greater level number */
+    @EntityGraph(attributePaths = {"user", "correctedBy"})
+    @Query("select a from Attendance a where a.user.role.level > :level "
+            + "and a.workDate between :from and :to and (:userId is null or a.user.id = :userId) "
+            + "order by a.workDate desc, a.user.fullName, a.id")
+    Page<Attendance> search(@Param("level") int level, @Param("from") LocalDate from, @Param("to") LocalDate to,
+            @Param("userId") Long userId, Pageable pageable);
+}

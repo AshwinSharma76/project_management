@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
+import org.slf4j.event.Level;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -24,7 +25,12 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class RequestLoggingFilter extends OncePerRequestFilter {
 
     public static final String REQUEST_ID = "requestId";
+    /** Set once the token was accepted. */
+    public static final String USER_ID = "userId";
     public static final String REQUEST_ID_HEADER = "X-Request-Id";
+
+    /** Slower requests are logged as a warning. */
+    private static final long SLOW_MILLIS = 3000;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
@@ -40,10 +46,14 @@ public class RequestLoggingFilter extends OncePerRequestFilter {
         } finally {
             int status = completed ? response.getStatus() : 500;
             if (status >= 400 || !isRoutine(request.getRequestURI())) {
-                log.info("{} {} -> {} ({} ms)", request.getMethod(), request.getRequestURI(), status,
-                        (System.nanoTime() - start) / 1_000_000);
+                long millis = (System.nanoTime() - start) / 1_000_000;
+                String userId = MDC.get(USER_ID);
+                log.atLevel(status >= 500 ? Level.ERROR : millis >= SLOW_MILLIS ? Level.WARN : Level.INFO)
+                        .log("{} {} -> {} ({} ms) userId={}", request.getMethod(), request.getRequestURI(), status,
+                                millis, userId == null ? "-" : userId);
             }
             MDC.remove(REQUEST_ID);
+            MDC.remove(USER_ID);
         }
     }
 

@@ -1,0 +1,27 @@
+package com.example.project_management_backend.feature.attendance.service;
+
+import com.example.project_management_backend.common.dto.PageResponse;
+import com.example.project_management_backend.feature.attendance.dto.AttendanceResponse;
+import com.example.project_management_backend.feature.attendance.dto.CorrectAttendanceRequest;
+import com.example.project_management_backend.feature.attendance.dto.MonthResponse;
+import java.time.LocalDate;
+import java.time.YearMonth;
+
+/** Times always come from the server, so a wrong clock on a phone does not matter. */
+public interface AttendanceService {
+
+    AttendanceResponse checkIn();
+
+    AttendanceResponse checkOut();
+
+    /** The day being worked on, or null before the check-in. */
+    AttendanceResponse today();
+
+    /** @param month null for the current month */
+    MonthResponse myMonth(YearMonth month);
+
+    /** Days of users below the own level. Without dates: today. */
+    PageResponse<AttendanceResponse> list(LocalDate from, LocalDate to, Long userId, int page, int size);
+
+    AttendanceResponse correct(Long id, CorrectAttendanceRequest request);
+}
