@@ -99,6 +99,13 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
     List<TaskStatusCount> countVisible(@Param("viewAll") boolean viewAll, @Param("userId") Long userId,
             @Param("assigneeId") Long assigneeId, @Param("today") LocalDate today, @Param("soon") LocalDate soon);
 
+    /** In all projects that are not archived. Urgent ones first. */
+    @Query("select t from Task t where t.assignee.id = :userId "
+            + "and t.status <> com.example.project_management_backend.feature.task.enums.TaskStatus.DONE "
+            + "and t.project.id in (select p.id from Project p where p.archived = false) "
+            + "order by t.dueDate nulls last, t.id")
+    List<Task> findOpenOfUser(@Param("userId") Long userId);
+
     /** Projects without an open task of the user are left out. */
     @Query("select new com.example.project_management_backend.feature.task.dto.ProjectTaskCount("
             + "t.project.id, count(t)) from Task t where t.assignee.id = :userId and t.project.id in :projectIds "
@@ -111,12 +118,12 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
             @Param("today") LocalDate today, @Param("soon") LocalDate soon);
 
     @Query("select new com.example.project_management_backend.feature.task.dto.AssigneeCount("
-            + "u.id, u.fullName, u.username, count(t), "
+            + "u.id, u.fullName, case when r.level = 1 then null else u.username end, count(t), "
             + "sum(case when t.status <> com.example.project_management_backend.feature.task.enums.TaskStatus.DONE "
             + "then 1 else 0 end), "
             + "sum(case when t.status <> com.example.project_management_backend.feature.task.enums.TaskStatus.DONE "
             + "and t.dueDate < :today then 1 else 0 end)) "
-            + "from Task t left join t.assignee u where t.project.id = :projectId "
-            + "group by u.id, u.fullName, u.username")
+            + "from Task t left join t.assignee u left join u.role r where t.project.id = :projectId "
+            + "group by u.id, u.fullName, u.username, r.level")
     List<AssigneeCount> countByAssignee(@Param("projectId") Long projectId, @Param("today") LocalDate today);
 }

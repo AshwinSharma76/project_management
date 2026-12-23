@@ -15,7 +15,7 @@ public record ProjectResponse(Long id, String name, String description, Owner ow
     }
 
     public static ProjectResponse from(Project p, ProjectRole myRole) {
-        Owner owner = new Owner(p.getOwner().getId(), p.getOwner().getFullName(), p.getOwner().getUsername());
+        Owner owner = new Owner(p.getOwner().getId(), p.getOwner().getFullName(), p.getOwner().getPublicUsername());
         return new ProjectResponse(p.getId(), p.getName(), p.getDescription(), owner, p.getStartDate(),
                 p.getEndDate(), p.getStatus(), p.isArchived(), myRole, p.getCreatedAt(), p.getUpdatedAt());
     }

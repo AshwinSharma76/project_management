@@ -16,7 +16,7 @@ public record ProjectMemberResponse(
     public static ProjectMemberResponse from(ProjectMember m) {
         User u = m.getUser();
         return new ProjectMemberResponse(
-                u.getId(), u.getFullName(), u.getUsername(), u.getRole().getName(), m.getMemberRole(),
+                u.getId(), u.getFullName(), u.getPublicUsername(), u.getRole().getName(), m.getMemberRole(),
                 u.isActive(), m.getAddedAt());
     }
 }

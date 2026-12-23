@@ -261,7 +261,14 @@ class PasswordResetApiTest {
     }
 
     @Test
+    void onlyTheAdministratorChangesTheOwnEmail() throws Exception {
+        email(token(), "OldPass@123", "zq.real@example.com").andExpect(status().isForbidden());
+    }
+
+    @Test
     void theOwnEmailNeedsThePasswordAndMustBeFree() throws Exception {
+        user.changeRole(roles.saveAndFlush(new Role("Test Re Admin", null, Role.ADMINISTRATOR_LEVEL)));
+        users.saveAndFlush(user);
         users.saveAndFlush(new User("Zq Other", "zq.other", "zq.other@example.com", "x", user.getRole()));
         String token = token();
         email(token, "Wrong@1234", "zq.real@example.com").andExpect(status().isBadRequest());
