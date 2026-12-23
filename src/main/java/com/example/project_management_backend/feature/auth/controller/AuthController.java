@@ -1,11 +1,14 @@
 package com.example.project_management_backend.feature.auth.controller;
 
 import com.example.project_management_backend.common.dto.ApiResponse;
+import com.example.project_management_backend.feature.auth.dto.ForgotPasswordRequest;
 import com.example.project_management_backend.feature.auth.dto.LoginRequest;
 import com.example.project_management_backend.feature.auth.dto.MeResponse;
 import com.example.project_management_backend.feature.auth.dto.RefreshTokenRequest;
+import com.example.project_management_backend.feature.auth.dto.ResetPasswordWithOtpRequest;
 import com.example.project_management_backend.feature.auth.dto.TokenResponse;
 import com.example.project_management_backend.feature.auth.service.AuthService;
+import com.example.project_management_backend.feature.auth.service.PasswordResetService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -23,6 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final AuthService authService;
+    private final PasswordResetService passwordResetService;
 
     @Operation(summary = "Log in with username or email and password")
     @PostMapping("/login")
@@ -41,6 +45,20 @@ public class AuthController {
     public ApiResponse<Void> logout(@Valid @RequestBody RefreshTokenRequest request) {
         authService.logout(request.refreshToken());
         return ApiResponse.success("Logged out", null);
+    }
+
+    @Operation(summary = "Email a 6-digit OTP to set a new password. The answer is the same for unknown addresses.")
+    @PostMapping("/forgot-password")
+    public ApiResponse<Void> forgotPassword(@Valid @RequestBody ForgotPasswordRequest request) {
+        passwordResetService.requestOtp(request.email());
+        return ApiResponse.success("If an active account uses this email, an OTP is on its way", null);
+    }
+
+    @Operation(summary = "Set a new password with the emailed OTP. Ends all sessions.")
+    @PostMapping("/reset-password")
+    public ApiResponse<Void> resetPassword(@Valid @RequestBody ResetPasswordWithOtpRequest request) {
+        passwordResetService.resetPassword(request);
+        return ApiResponse.success("Password changed. Please log in.", null);
     }
 
     @Operation(summary = "Show the logged-in user with role and permissions")

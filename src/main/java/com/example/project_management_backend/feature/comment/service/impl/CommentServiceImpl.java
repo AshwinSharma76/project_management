@@ -12,6 +12,7 @@ import com.example.project_management_backend.feature.comment.dto.CommentRespons
 import com.example.project_management_backend.feature.comment.entity.TaskComment;
 import com.example.project_management_backend.feature.comment.repository.TaskCommentRepository;
 import com.example.project_management_backend.feature.comment.service.CommentService;
+import com.example.project_management_backend.feature.notification.service.NotificationService;
 import com.example.project_management_backend.feature.project.entity.Project;
 import com.example.project_management_backend.feature.project.service.ProjectAccess;
 import com.example.project_management_backend.feature.task.entity.Task;
@@ -37,6 +38,7 @@ public class CommentServiceImpl implements CommentService {
     private final UserRepository userRepository;
     private final ProjectAccess projectAccess;
     private final ActivityService activityService;
+    private final NotificationService notificationService;
     private final CurrentActorProvider currentActorProvider;
 
     @Override
@@ -48,6 +50,7 @@ public class CommentServiceImpl implements CommentService {
         User author = userRepository.findById(actor.userId()).orElseThrow();
         TaskComment comment = commentRepository.saveAndFlush(new TaskComment(task, author, request.text()));
         activityService.record(actor, task, ActivityType.COMMENT_ADDED, List.of());
+        notificationService.commentAdded(actor, task);
         log.info("Comment added: id={}, taskId={}, byUserId={}", comment.getId(), taskId, actor.userId());
         return CommentResponse.from(comment);
     }

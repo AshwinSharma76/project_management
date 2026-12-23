@@ -11,3 +11,11 @@ databaseChangeLog:
       file: db/changelog/changes/005-tasks-comments.sql
   - include:
       file: db/changelog/changes/006-activities.sql
+  - include:
+      file: db/changelog/changes/007-notifications.sql
+  - include:
+      file: db/changelog/changes/008-password-reset-codes.sql
+  - include:
+      file: db/changelog/changes/009-attendance.sql
+  - include:
+      file: db/changelog/changes/010-login-failures.sql

@@ -170,10 +170,15 @@ public class ProjectServiceImpl implements ProjectService {
 
     /** For somebody who left the project. Finished tasks keep their assignee as a record of who did the work. */
     private void unassignOpenTasks(Long projectId, User user, Actor actor) {
-        for (Task task : taskRepository.findOpenAndLock(projectId, user.getId())) {
+        List<Task> tasks = taskRepository.findOpenAndLock(projectId, user.getId());
+        for (Task task : tasks) {
             task.unassign();
             activityService.record(actor, task, ActivityType.TASK_UPDATED,
                     List.of(new Change("assignee", user.getFullName(), null)));
+        }
+        if (!tasks.isEmpty()) {
+            log.info("Open tasks left without assignee: projectId={}, oldAssigneeId={}, count={}",
+                    projectId, user.getId(), tasks.size());
         }
     }
 

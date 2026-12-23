@@ -26,6 +26,9 @@ public final class PermissionCode {
     public static final String TASK_STATUS = "TASK_STATUS";
     public static final String TASK_COMMENT = "TASK_COMMENT";
 
+    public static final String ATTENDANCE_VIEW = "ATTENDANCE_VIEW";
+    public static final String ATTENDANCE_MANAGE = "ATTENDANCE_MANAGE";
+
     private PermissionCode() {
     }
 }

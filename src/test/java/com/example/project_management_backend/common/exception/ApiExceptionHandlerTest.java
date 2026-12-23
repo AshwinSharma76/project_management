@@ -14,23 +14,37 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.example.project_management_backend.common.config.SecurityConfig;
+import com.example.project_management_backend.common.security.Actor;
 import com.example.project_management_backend.feature.auth.service.AuthService;
 import com.example.project_management_backend.feature.role.controller.RoleController;
 import com.example.project_management_backend.feature.role.service.RoleService;
 import jakarta.servlet.RequestDispatcher;
+import java.sql.SQLException;
+import java.sql.SQLTransientConnectionException;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Stream;
+import org.hibernate.TransactionException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
+import org.springframework.orm.jpa.JpaSystemException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.CannotCreateTransactionException;
 
 /** Web layer only: no database needed. */
 @WebMvcTest({RoleController.class, ApiErrorController.class})
@@ -53,7 +67,61 @@ class ApiExceptionHandlerTest {
                 .andExpect(jsonPath("$.requestId").isNotEmpty())
                 .andReturn().getResponse().getHeader("X-Request-Id");
 
-        assertThat(output).contains("internal-detail", "requestId=" + requestId, "GET /api/v1/roles -> 500");
+        assertThat(output).contains("internal-detail", "[" + requestId + "]", "GET /api/v1/roles -> 500");
+    }
+
+    static Stream<Arguments> exceptions() {
+        return Stream.of(
+                Arguments.of(new BadRequestException("m"), 400), Arguments.of(new UnauthorizedException("m"), 401),
+                Arguments.of(new AccessDeniedException("m"), 403), Arguments.of(new NotFoundException("m"), 404),
+                Arguments.of(new ConflictException("m"), 409), Arguments.of(new TooManyRequestsException("m"), 429),
+                Arguments.of(new ServiceUnavailableException("m"), 503));
+    }
+
+    @ParameterizedTest
+    @MethodSource("exceptions")
+    void everyExceptionHasItsStatusAndMessage(RuntimeException e, int status) throws Exception {
+        when(roleService.list()).thenThrow(e);
+        mvc.perform(get("/api/v1/roles")).andExpect(status().is(status))
+                .andExpect(jsonPath("$.success").value(false)).andExpect(jsonPath("$.message").value("m"));
+    }
+
+    @Test
+    void unreachableDatabaseIsServiceUnavailable(CapturedOutput output) throws Exception {
+        RuntimeException down =
+                new CannotCreateTransactionException("x", new SQLTransientConnectionException("db-host"));
+        when(roleService.list()).thenThrow(down);
+        mvc.perform(get("/api/v1/roles")).andExpect(status().isServiceUnavailable())
+                .andExpect(content().string(not(containsString("db-host"))));
+
+        // The same while the token is checked, before any controller is reached
+        when(authService.authenticate("token")).thenThrow(down);
+        mvc.perform(get("/api/v1/roles").header("Authorization", "Bearer token"))
+                .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.success").value(false));
+        assertThat(output).contains("503 database is not reachable: db-host").doesNotContain("\tat ");
+    }
+
+    @Test
+    void connectionLostDuringARequestIsServiceUnavailable() throws Exception {
+        when(roleService.list()).thenThrow(new JpaSystemException(
+                new TransactionException("Unable to rollback", new SQLException("Connection is closed"))));
+        mvc.perform(get("/api/v1/roles")).andExpect(status().isServiceUnavailable());
+    }
+
+    @Test
+    void deadlockAsksToTryAgain() throws Exception {
+        when(roleService.list()).thenThrow(new CannotAcquireLockException("internal-detail"));
+        mvc.perform(get("/api/v1/roles")).andExpect(status().isConflict())
+                .andExpect(content().string(not(containsString("internal-detail"))));
+    }
+
+    @Test
+    void requestLogNamesTheUser(CapturedOutput output) throws Exception {
+        when(authService.authenticate("token")).thenReturn(Optional.of(new Actor(4711L, 1, Set.of())));
+        mvc.perform(get("/api/v1/roles").header("Authorization", "Bearer token")).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/roles")).andExpect(status().isOk());
+        assertThat(output).containsPattern("GET /api/v1/roles -> 200 .*userId=4711")
+                .containsPattern("GET /api/v1/roles -> 200 .*userId=-");
     }
 
     @Test
@@ -75,8 +143,9 @@ class ApiExceptionHandlerTest {
     @Test
     void submittedValuesAreNotLogged(CapturedOutput output) throws Exception {
         mvc.perform(post("/api/v1/roles").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"name\":\"x\",\"level\":\"private-value\"}")).andExpect(status().isBadRequest());
-        assertThat(output).contains("400 HttpMessageNotReadableException").doesNotContain("private-value");
+                .content("{\"name\":\"x\",\"level\":\"private-value\"}")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.level").value("has the wrong format"));
+        assertThat(output).contains("400 HttpMessageNotReadableException [level]").doesNotContain("private-value");
     }
 
     @Test

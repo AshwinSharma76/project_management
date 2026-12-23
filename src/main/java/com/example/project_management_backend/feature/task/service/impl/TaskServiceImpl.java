@@ -10,6 +10,7 @@ import com.example.project_management_backend.common.util.SearchText;
 import com.example.project_management_backend.feature.activity.dto.Change;
 import com.example.project_management_backend.feature.activity.enums.ActivityType;
 import com.example.project_management_backend.feature.activity.service.ActivityService;
+import com.example.project_management_backend.feature.notification.service.NotificationService;
 import com.example.project_management_backend.feature.project.entity.Project;
 import com.example.project_management_backend.feature.project.repository.ProjectMemberRepository;
 import com.example.project_management_backend.feature.project.service.ProjectAccess;
@@ -43,6 +44,7 @@ public class TaskServiceImpl implements TaskService {
     private final UserRepository userRepository;
     private final ProjectAccess projectAccess;
     private final ActivityService activityService;
+    private final NotificationService notificationService;
     private final CurrentActorProvider currentActorProvider;
 
     @Override
@@ -57,6 +59,9 @@ public class TaskServiceImpl implements TaskService {
         List<Change> changes = new ArrayList<>();
         Change.compareUsers(changes, "assignee", null, assignee);
         activityService.record(actor, task, ActivityType.TASK_CREATED, changes);
+        if (assignee != null) {
+            notificationService.taskAssigned(actor, task);
+        }
         log.info("Task created: id={}, projectId={}, assigneeId={}, byUserId={}",
                 task.getId(), projectId, request.assigneeId(), actor.userId());
         return TaskResponse.from(task);
@@ -109,10 +114,14 @@ public class TaskServiceImpl implements TaskService {
         Change.compare(changes, "priority", task.getPriority(), priority);
         Change.compareUsers(changes, "assignee", task.getAssignee(), assignee);
         Change.compare(changes, "dueDate", task.getDueDate(), request.dueDate());
+        boolean newAssignee = assignee != null && !task.isAssignedTo(assignee.getId());
         task.update(request.title(), request.description(), priority, assignee, request.dueDate());
         taskRepository.saveAndFlush(task);
         if (!changes.isEmpty()) {
             activityService.record(actor, task, ActivityType.TASK_UPDATED, changes);
+        }
+        if (newAssignee) {
+            notificationService.taskAssigned(actor, task);
         }
         log.info("Task updated: id={}, assigneeId={}, byUserId={}", id, request.assigneeId(), actor.userId());
         return TaskResponse.from(task);

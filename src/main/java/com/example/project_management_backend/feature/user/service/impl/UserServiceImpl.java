@@ -9,6 +9,7 @@ import com.example.project_management_backend.common.security.CurrentActorProvid
 import com.example.project_management_backend.common.security.PermissionCode;
 import com.example.project_management_backend.common.util.SearchText;
 import com.example.project_management_backend.feature.auth.repository.RefreshTokenRepository;
+import com.example.project_management_backend.feature.auth.service.LoginLockService;
 import com.example.project_management_backend.feature.role.entity.Role;
 import com.example.project_management_backend.feature.role.repository.RoleRepository;
 import com.example.project_management_backend.feature.user.dto.ChangeOwnPasswordRequest;
@@ -41,6 +42,7 @@ public class UserServiceImpl implements UserService {
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
     private final RefreshTokenRepository refreshTokenRepository;
+    private final LoginLockService loginLockService;
     private final PasswordEncoder passwordEncoder;
     private final CurrentActorProvider currentActorProvider;
 
@@ -120,6 +122,7 @@ public class UserServiceImpl implements UserService {
         Actor actor = currentActorProvider.current();
         User user = userRepository.findWithRoleById(actor.userId()).orElseThrow();
         if (!passwordEncoder.matches(request.currentPassword(), user.getPasswordHash())) {
+            log.warn("Password change refused, current password is wrong: userId={}", actor.userId());
             throw new BadRequestException("Current password is wrong");
         }
         setPassword(user, request.newPassword());
@@ -131,6 +134,7 @@ public class UserServiceImpl implements UserService {
         user.changePasswordHash(passwordEncoder.encode(newPassword));
         userRepository.saveAndFlush(user);
         refreshTokenRepository.revokeAllOfUser(user.getId());
+        loginLockService.unlock(user.getId());
     }
 
     private Actor actorWith(String permission) {

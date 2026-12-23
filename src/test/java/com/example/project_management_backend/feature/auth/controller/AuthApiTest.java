@@ -6,6 +6,7 @@ import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -24,10 +25,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -37,6 +42,7 @@ import org.springframework.transaction.annotation.Transactional;
 @SpringBootTest
 @AutoConfigureMockMvc
 @Transactional
+@ExtendWith(OutputCaptureExtension.class)
 class AuthApiTest {
 
     private static final String PASSWORD = "Test@12345";
@@ -48,6 +54,7 @@ class AuthApiTest {
     @Autowired UserRepository users;
     @Autowired RefreshTokenRepository refreshTokens;
     @Autowired PasswordEncoder passwordEncoder;
+    @Autowired JdbcTemplate jdbc;
 
     Role role;
     User user;
@@ -98,8 +105,76 @@ class AuthApiTest {
     @Test
     void wrongPasswordAndUnknownUserLookTheSame() throws Exception {
         String expected = "Wrong username or password";
-        login("test.auth", "nope").andExpect(status().isUnauthorized()).andExpect(jsonPath("$.message").value(expected));
-        login("nobody", PASSWORD).andExpect(status().isUnauthorized()).andExpect(jsonPath("$.message").value(expected));
+        login("test.auth", "nope").andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").value(expected));
+        login("nobody", PASSWORD).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").value(expected));
+    }
+
+    private void failThreeTimes(String username) throws Exception {
+        login(username, "nope").andExpect(status().isUnauthorized());
+        login(username, "nope").andExpect(status().isUnauthorized());
+        login(username, "nope").andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.message").value("Too many wrong passwords. Try again in 60 minutes"));
+    }
+
+    @Test
+    void threeWrongPasswordsLockTheAccountForOneHour() throws Exception {
+        failThreeTimes("test.auth");
+        login("test.auth", PASSWORD).andExpect(status().isTooManyRequests());
+        login("TEST.AUTH@example.com", PASSWORD).andExpect(status().isTooManyRequests());
+
+        jdbc.update("update login_failures set last_failure_at = now() - interval '59 minutes 30 seconds'");
+        login("test.auth", PASSWORD).andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.message").value("Too many wrong passwords. Try again in 1 minute"));
+        jdbc.update("update login_failures set last_failure_at = now() - interval '61 minutes'");
+        login("test.auth", "nope").andExpect(status().isUnauthorized());
+        login("test.auth", PASSWORD).andExpect(status().isOk());
+    }
+
+    @Test
+    void failedLoginIsLoggedWithoutWhatWasTyped(CapturedOutput output) throws Exception {
+        login("test.auth", "typed-password");
+        login("typed-username", "typed-password");
+        assertThat(output).contains("Login failed: wrong password, userId=" + user.getId(),
+                "Login failed: unknown username").doesNotContain("typed-");
+    }
+
+    @Test
+    void usernameAndEmailShareTheCount() throws Exception {
+        login("test.auth", "nope").andExpect(status().isUnauthorized());
+        login("test.auth@example.com", "nope").andExpect(status().isUnauthorized());
+        login("Test.Auth", "nope").andExpect(status().isTooManyRequests());
+    }
+
+    @Test
+    void successfulLoginStartsTheCountAgain() throws Exception {
+        for (int i = 0; i < 2; i++) {
+            login("test.auth", "nope").andExpect(status().isUnauthorized());
+            login("test.auth", "nope").andExpect(status().isUnauthorized());
+            login("test.auth", PASSWORD).andExpect(status().isOk());
+        }
+    }
+
+    @Test
+    void unknownUserIsLockedTheSameWayAndOthersAreNot() throws Exception {
+        failThreeTimes("nobody");
+        login("NOBODY", "nope").andExpect(status().isTooManyRequests());
+        login("test.auth", PASSWORD).andExpect(status().isOk());
+    }
+
+    @Test
+    void lockDoesNotEndSessionsAndANewPasswordRemovesIt() throws Exception {
+        String token = tokens(login("test.auth", PASSWORD)).path("accessToken").asText();
+        failThreeTimes("test.auth");
+        getWith(token, "/api/v1/auth/me").andExpect(status().isOk());
+
+        mvc.perform(patch("/api/v1/users/me/password").header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(
+                        Map.of("currentPassword", PASSWORD, "newPassword", "Other@12345"))))
+                .andExpect(status().isOk());
+        login("test.auth", "Other@12345").andExpect(status().isOk());
     }
 
     @Test

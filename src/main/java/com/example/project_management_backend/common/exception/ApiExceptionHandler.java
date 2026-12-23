@@ -2,26 +2,38 @@ package com.example.project_management_backend.common.exception;
 
 import com.example.project_management_backend.common.dto.ApiResponse;
 import com.example.project_management_backend.common.filter.RequestLoggingFilter;
+import com.fasterxml.jackson.databind.exc.InvalidFormatException;
 import java.sql.SQLException;
+import java.sql.SQLNonTransientConnectionException;
+import java.sql.SQLTransientConnectionException;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
+import org.hibernate.TransactionException;
+import org.hibernate.exception.ConstraintViolationException;
 import org.slf4j.MDC;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.validation.FieldError;
 import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
+import org.springframework.web.util.DisconnectedClientHelper;
 
 /** Turns every exception into an {@link ApiResponse} and logs it once. */
 @Slf4j
@@ -29,25 +41,11 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static final String UNEXPECTED = "Something went wrong. Please try again later.";
+    private static final String UNAVAILABLE = "The service is temporarily unavailable. Please try again in a moment.";
 
-    @ExceptionHandler(NotFoundException.class)
-    ResponseEntity<ApiResponse<Void>> notFound(NotFoundException e) {
-        return rejected(HttpStatus.NOT_FOUND, e);
-    }
-
-    @ExceptionHandler(ConflictException.class)
-    ResponseEntity<ApiResponse<Void>> conflict(ConflictException e) {
-        return rejected(HttpStatus.CONFLICT, e);
-    }
-
-    @ExceptionHandler(BadRequestException.class)
-    ResponseEntity<ApiResponse<Void>> badRequest(BadRequestException e) {
-        return rejected(HttpStatus.BAD_REQUEST, e);
-    }
-
-    @ExceptionHandler(UnauthorizedException.class)
-    ResponseEntity<ApiResponse<Void>> unauthorized(UnauthorizedException e) {
-        return rejected(HttpStatus.UNAUTHORIZED, e);
+    @ExceptionHandler(ApiException.class)
+    ResponseEntity<ApiResponse<Void>> expected(ApiException e) {
+        return rejected(e.getStatus(), e);
     }
 
     @ExceptionHandler(AccessDeniedException.class)
@@ -64,15 +62,33 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
             log.warn("400 value cannot be stored, sqlState={}", sql.getSQLState());
             return respond(HttpStatus.BAD_REQUEST, "A value contains unsupported characters or is out of range");
         }
-        log.warn("409 database constraint violated", e);
+        // Only the name: the database message contains the submitted values
+        log.warn("409 database constraint violated: {}",
+                e.getCause() instanceof ConstraintViolationException c ? c.getConstraintName() : "unknown");
         return respond(HttpStatus.CONFLICT, "Request conflicts with existing data");
+    }
+
+    /** Deadlock or lock timeout: the database cancelled this request in favour of another one. */
+    @ExceptionHandler(PessimisticLockingFailureException.class)
+    ResponseEntity<ApiResponse<Void>> locked(PessimisticLockingFailureException e) {
+        log.warn("409 cancelled by the database because of a simultaneous change", e);
+        return respond(HttpStatus.CONFLICT, "Somebody else changed this at the same moment. Please try again.");
     }
 
     /** Anything unexpected: full details go to the log, never to the client. */
     @ExceptionHandler(Exception.class)
     ResponseEntity<ApiResponse<Void>> unexpected(Exception e) {
-        // The console format has no requestId, so it is part of the message here
-        log.error("500 unexpected error, requestId={}", MDC.get(RequestLoggingFilter.REQUEST_ID), e);
+        Throwable database = findConnectionProblem(e);
+        if (database != null) {
+            // One line per request: during an outage the same stack trace would flood the log
+            log.error("503 database is not reachable: {}", database.getMessage());
+            return respond(HttpStatus.SERVICE_UNAVAILABLE, UNAVAILABLE);
+        }
+        if (DisconnectedClientHelper.isClientDisconnectedException(e)) {
+            log.info("Client closed the connection before the answer was sent");
+            return null;
+        }
+        log.error("500 unexpected error", e);
         return respond(HttpStatus.INTERNAL_SERVER_ERROR, UNEXPECTED);
     }
 
@@ -81,9 +97,34 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
             MethodArgumentNotValidException e, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
         Map<String, String> errors = new LinkedHashMap<>();
         e.getBindingResult().getFieldErrors().forEach(f -> errors.putIfAbsent(f.getField(), f.getDefaultMessage()));
-        ApiResponse<Void> body =
-                ApiResponse.error("Validation failed", errors, MDC.get(RequestLoggingFilter.REQUEST_ID));
-        return handleExceptionInternal(e, body, headers, status, request);
+        return handleExceptionInternal(e, invalid(errors), headers, status, request);
+    }
+
+    /** Query parameters and path variables, such as size=500. */
+    @Override
+    protected ResponseEntity<Object> handleHandlerMethodValidationException(
+            HandlerMethodValidationException e, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        Map<String, String> errors = new LinkedHashMap<>();
+        e.getParameterValidationResults().forEach(p -> p.getResolvableErrors().forEach(error -> errors.putIfAbsent(
+                error instanceof FieldError f ? f.getField() : p.getMethodParameter().getParameterName(),
+                error.getDefaultMessage())));
+        return handleExceptionInternal(e, invalid(errors), headers, status, request);
+    }
+
+    /** Names the JSON field with the wrong type. Without a field the JSON itself is broken. */
+    @Override
+    protected ResponseEntity<Object> handleHttpMessageNotReadable(
+            HttpMessageNotReadableException e, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        if (e.getCause() instanceof InvalidFormatException invalid && !invalid.getPath().isEmpty()) {
+            String field = invalid.getPath().stream()
+                    .map(r -> r.getFieldName() == null ? "[" + r.getIndex() + "]" : r.getFieldName())
+                    .collect(Collectors.joining("."));
+            Class<?> type = invalid.getTargetType();
+            String problem = type != null && type.isEnum()
+                    ? "must be one of " + Arrays.toString(type.getEnumConstants()) : "has the wrong format";
+            return handleExceptionInternal(e, invalid(Map.of(field, problem)), headers, status, request);
+        }
+        return super.handleHttpMessageNotReadable(e, headers, status, request);
     }
 
     @Override
@@ -97,11 +138,12 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     protected ResponseEntity<Object> handleExceptionInternal(
             Exception e, Object body, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
         if (status.is5xxServerError()) {
-            log.error("{} request failed, requestId={}", status.value(), MDC.get(RequestLoggingFilter.REQUEST_ID), e);
+            log.error("{} request failed", status.value(), e);
             body = ApiResponse.error(UNEXPECTED);
         } else {
-            // Only the type: the message can contain submitted values, such as a password.
-            log.warn("{} {}", status.value(), e.getClass().getSimpleName());
+            // Only the type and field names: the message can contain submitted values, such as a password.
+            log.warn("{} {} {}", status.value(), e.getClass().getSimpleName(),
+                    body instanceof ApiResponse<?> r && r.errors() != null ? r.errors().keySet() : "");
             if (!(body instanceof ApiResponse)) {
                 body = ApiResponse.error(detail(e, body));
             }
@@ -110,6 +152,29 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         jsonHeaders.putAll(headers);
         jsonHeaders.setContentType(MediaType.APPLICATION_JSON);
         return super.handleExceptionInternal(e, body, jsonHeaders, status, request);
+    }
+
+    private static ApiResponse<Void> invalid(Map<String, String> errors) {
+        return ApiResponse.error("Validation failed", errors, MDC.get(RequestLoggingFilter.REQUEST_ID));
+    }
+
+    /** @return the cause that says the database is down, restarting or out of connections; otherwise null */
+    private static Throwable findConnectionProblem(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof SQLTransientConnectionException || t instanceof SQLNonTransientConnectionException) {
+                return t;
+            }
+            // The connection broke in the middle of a request: then the rollback fails too, without an SQLState
+            if (t instanceof TransactionException && t.getCause() instanceof SQLException sql
+                    && sql.getSQLState() == null) {
+                return t;
+            }
+            String state = t instanceof SQLException sql ? sql.getSQLState() : null;
+            if (state != null && (state.startsWith("08") || state.startsWith("57P") || state.startsWith("53"))) {
+                return t;
+            }
+        }
+        return null;
     }
 
     private static String detail(Exception e, Object body) {
