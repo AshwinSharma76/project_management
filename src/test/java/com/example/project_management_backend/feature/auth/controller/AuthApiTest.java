@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.example.project_management_backend.common.mail.MailService;
 import com.example.project_management_backend.feature.auth.entity.RefreshToken;
 import com.example.project_management_backend.feature.auth.repository.RefreshTokenRepository;
 import com.example.project_management_backend.feature.permission.repository.PermissionRepository;
@@ -34,6 +35,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
@@ -47,6 +49,7 @@ class AuthApiTest {
 
     private static final String PASSWORD = "Test@12345";
 
+    @MockitoBean MailService mail; // not set up, whatever the properties say
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired RoleRepository roles;

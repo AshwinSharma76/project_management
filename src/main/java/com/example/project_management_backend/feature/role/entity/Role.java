@@ -28,6 +28,9 @@ import org.hibernate.annotations.UpdateTimestamp;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Role {
 
+    /** Only the administrator is above everybody. Nobody can create, change or give away a role of this level. */
+    private static final int ADMINISTRATOR_LEVEL = 1;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -68,8 +71,18 @@ public class Role {
         this.level = level;
     }
 
+    public boolean isAdministrator() {
+        return level == ADMINISTRATOR_LEVEL;
+    }
+
     public void setActive(boolean active) {
         this.active = active;
+    }
+
+    public void setPermissions(Collection<Permission> wanted) {
+        if (permissions.retainAll(wanted) | permissions.addAll(wanted)) {
+            touch();
+        }
     }
 
     public void addPermissions(Collection<Permission> added) {

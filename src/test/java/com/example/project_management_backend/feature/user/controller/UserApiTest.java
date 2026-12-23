@@ -16,6 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.example.project_management_backend.common.mail.MailService;
 import com.example.project_management_backend.common.security.Actor;
 import com.example.project_management_backend.common.security.CurrentActorProvider;
 import com.example.project_management_backend.feature.auth.entity.RefreshToken;
@@ -57,6 +58,7 @@ class UserApiTest {
     private static final String OLD_PASSWORD = "Old@12345";
     private static final String NEW_PASSWORD = "New@12345";
 
+    @MockitoBean MailService mail; // not set up, whatever the properties say
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired UserRepository users;

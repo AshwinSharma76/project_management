@@ -42,6 +42,10 @@ public class Shift {
     @Column(nullable = false)
     private int graceMinutes;
 
+    /** Part of the shift that is not work, for example lunch. */
+    @Column(nullable = false)
+    private int breakMinutes;
+
     /** For users without a shift of their own. There is only one. */
     @Column(nullable = false)
     private boolean defaultShift;
@@ -57,15 +61,16 @@ public class Shift {
     @Column(nullable = false)
     private Instant updatedAt;
 
-    public Shift(String name, LocalTime startTime, LocalTime endTime, int graceMinutes) {
-        update(name, startTime, endTime, graceMinutes);
+    public Shift(String name, LocalTime startTime, LocalTime endTime, int graceMinutes, int breakMinutes) {
+        update(name, startTime, endTime, graceMinutes, breakMinutes);
     }
 
-    public void update(String name, LocalTime startTime, LocalTime endTime, int graceMinutes) {
+    public void update(String name, LocalTime startTime, LocalTime endTime, int graceMinutes, int breakMinutes) {
         this.name = name;
         this.startTime = startTime;
         this.endTime = endTime;
         this.graceMinutes = graceMinutes;
+        this.breakMinutes = breakMinutes;
     }
 
     public void setActive(boolean active) {

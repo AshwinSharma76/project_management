@@ -3,6 +3,8 @@ package com.example.project_management_backend.feature.user.controller;
 import com.example.project_management_backend.common.dto.ApiResponse;
 import com.example.project_management_backend.common.dto.ListQuery;
 import com.example.project_management_backend.common.dto.PageResponse;
+import com.example.project_management_backend.feature.auth.service.PasswordResetService;
+import com.example.project_management_backend.feature.user.dto.ChangeOwnEmailRequest;
 import com.example.project_management_backend.feature.user.dto.ChangeOwnPasswordRequest;
 import com.example.project_management_backend.feature.user.dto.ChangeRoleRequest;
 import com.example.project_management_backend.feature.user.dto.CreateUserRequest;
@@ -37,6 +39,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class UserController {
 
     private final UserService userService;
+    private final PasswordResetService passwordResetService;
 
     @Operation(summary = "Create a user. Username and email must be unique (409).")
     @PostMapping
@@ -102,7 +105,20 @@ public class UserController {
         return ApiResponse.success("Password reset", null);
     }
 
-    @Operation(summary = "Change your own password. You have to log in again afterwards.")
+    @Operation(summary = "Change your own email address. OTPs and notifications go there. It must be unique (409).")
+    @PatchMapping("/me/email")
+    public ApiResponse<UserResponse> changeOwnEmail(@Valid @RequestBody ChangeOwnEmailRequest request) {
+        return ApiResponse.success("Email changed", userService.changeOwnEmail(request));
+    }
+
+    @Operation(summary = "Email yourself the OTP that is needed to change your password")
+    @PostMapping("/me/password/otp")
+    public ApiResponse<Void> requestOwnOtp() {
+        return ApiResponse.success("OTP sent to " + passwordResetService.requestOwnOtp(), null);
+    }
+
+    @Operation(summary = "Change your own password with the current one and the OTP from the email. "
+            + "You have to log in again afterwards.")
     @PatchMapping("/me/password")
     public ApiResponse<Void> changeOwnPassword(@Valid @RequestBody ChangeOwnPasswordRequest request) {
         userService.changeOwnPassword(request);

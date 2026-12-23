@@ -97,7 +97,7 @@ class AttendanceApiTest {
     }
 
     @Test
-    void oneCheckInAndOneCheckOutPerDay() throws Exception {
+    void aCheckInAfterACheckOutEndsABreak() throws Exception {
         mvc.perform(get(URL + "/today")).andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
         mvc.perform(post(URL + "/check-out")).andExpect(status().isConflict());
         mvc.perform(post(URL + "/check-in")).andExpect(status().isCreated())
@@ -105,12 +105,69 @@ class AttendanceApiTest {
                 .andExpect(jsonPath("$.data.user.id").value(member.getId()))
                 .andExpect(jsonPath("$.data.workedMinutes").isEmpty());
         mvc.perform(post(URL + "/check-in")).andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message").value("You have already checked in today"));
+                .andExpect(jsonPath("$.message").value("You are already checked in"));
         mvc.perform(post(URL + "/check-out")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.workedMinutes").value(0));
         mvc.perform(post(URL + "/check-out")).andExpect(status().isConflict());
+        mvc.perform(get(URL + "/today")).andExpect(jsonPath("$.data.checkOutAt").isNotEmpty())
+                .andExpect(jsonPath("$.data.breaks").isEmpty());
+        mvc.perform(post(URL + "/check-in")).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.checkOutAt").isEmpty())
+                .andExpect(jsonPath("$.data.breaks", hasSize(1)));
         mvc.perform(post(URL + "/check-in")).andExpect(status().isConflict());
-        mvc.perform(get(URL + "/today")).andExpect(jsonPath("$.data.checkOutAt").isNotEmpty());
+        mvc.perform(post(URL + "/check-out")).andExpect(status().isOk());
+        mvc.perform(post(URL + "/check-in")).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.breaks", hasSize(2)));
+        mvc.perform(get(URL + "/my")).andExpect(jsonPath("$.data.daysPresent").value(1));
+    }
+
+    @Test
+    void breaksAreNotWorkingTime() throws Exception {
+        Instant now = Instant.now();
+        LocalDate yesterday = LocalDate.now(zone).minusDays(1);
+        Attendance day = new Attendance(member, yesterday, now.minus(Duration.ofHours(20)));
+        day.checkOut(now.minus(Duration.ofHours(17)));
+        day.resume(now.minus(Duration.ofHours(15))); // the check-in is long ago, the last one is not
+        attendance.saveAndFlush(day);
+        mvc.perform(post(URL + "/check-out")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.date").value(yesterday.toString()))
+                .andExpect(jsonPath("$.data.workedMinutes").value(18 * 60))
+                .andExpect(jsonPath("$.data.breakMinutes").value(120));
+        mvc.perform(get(URL + "/calendar").param("month", java.time.YearMonth.from(yesterday).toString()))
+                .andExpect(jsonPath("$.data.days[" + (yesterday.getDayOfMonth() - 1) + "].breakMinutes").value(120));
+        mvc.perform(get(URL + "/my").param("month", java.time.YearMonth.from(yesterday).toString()))
+                .andExpect(jsonPath("$.data.breakMinutes").value(120));
+    }
+
+    @Test
+    void breaksCanBeCorrected() throws Exception {
+        Attendance day = day(member, past, "09:00", "12:00");
+        day.resume(at(past, "13:00"));
+        day.checkOut(at(past, "18:00"));
+        attendance.saveAndFlush(day);
+        actAs(manager, MANAGE);
+        correct(day, null, at(past, "19:00")).andExpect(jsonPath("$.data.breakMinutes").value(60))
+                .andExpect(jsonPath("$.data.workedMinutes").value(540));
+        breaks(day, "12:00", "12:30", "15:00", "15:10").andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.breakMinutes").value(40))
+                .andExpect(jsonPath("$.data.breaks[1].startAt").value(at(past, "15:00").toString()));
+        breaks(day, "12:00", "12:30", "12:20", "12:40").andExpect(status().isBadRequest());
+        breaks(day, "12:30", "12:00").andExpect(status().isBadRequest());
+        breaks(day, "08:00", "09:30").andExpect(status().isBadRequest());
+        breaks(day, "18:00", "19:00").andExpect(status().isBadRequest());
+        correct(day, null, at(past, "15:05")).andExpect(jsonPath("$.data.breakMinutes").value(30));
+        breaks(day).andExpect(status().isOk()).andExpect(jsonPath("$.data.breakMinutes").value(0));
+    }
+
+    /** @param times start and end of each break */
+    private ResultActions breaks(Attendance day, String... times) throws Exception {
+        StringBuilder body = new StringBuilder();
+        for (int i = 0; i < times.length; i += 2) {
+            body.append(i == 0 ? "" : ",").append("{\"startAt\":\"").append(at(past, times[i]))
+                    .append("\",\"endAt\":\"").append(at(past, times[i + 1])).append("\"}");
+        }
+        return mvc.perform(patch(URL + "/" + day.getId()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"breaks\":[" + body + "]}"));
     }
 
     @Test

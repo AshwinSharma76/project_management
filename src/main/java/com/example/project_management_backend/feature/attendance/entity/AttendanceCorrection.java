@@ -3,7 +3,9 @@ package com.example.project_management_backend.feature.attendance.entity;
 import com.example.project_management_backend.feature.attendance.enums.CorrectionStatus;
 import com.example.project_management_backend.feature.attendance.enums.WorkMode;
 import com.example.project_management_backend.feature.user.entity.User;
+import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
+import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -13,12 +15,16 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
+import jakarta.persistence.OrderBy;
 import jakarta.persistence.Table;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.BatchSize;
 import org.hibernate.annotations.CreationTimestamp;
 
 /** A user asks to change the recorded times of a day, or to add a day without a check-in. */
@@ -45,6 +51,12 @@ public class AttendanceCorrection {
     @Column(updatable = false)
     private Instant checkOutAt;
 
+    @ElementCollection
+    @CollectionTable(name = "attendance_correction_breaks", joinColumns = @JoinColumn(name = "correction_id"))
+    @OrderBy("startAt")
+    @BatchSize(size = 100)
+    private List<WorkBreak> breaks = new ArrayList<>();
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, updatable = false, length = 20)
     private WorkMode workMode;
@@ -55,6 +67,9 @@ public class AttendanceCorrection {
 
     @Column(updatable = false)
     private Instant oldCheckOutAt;
+
+    @Column(nullable = false, updatable = false)
+    private int oldBreakMinutes;
 
     @Column(nullable = false, updatable = false, length = 500)
     private String reason;
@@ -78,14 +93,16 @@ public class AttendanceCorrection {
 
     /** @param old null without a check-in on this day */
     public AttendanceCorrection(User user, LocalDate workDate, Instant checkInAt, Instant checkOutAt,
-            WorkMode workMode, Attendance old, String reason) {
+            List<WorkBreak> breaks, WorkMode workMode, Attendance old, String reason) {
         this.user = user;
         this.workDate = workDate;
         this.checkInAt = checkInAt;
         this.checkOutAt = checkOutAt;
+        this.breaks.addAll(breaks);
         this.workMode = workMode;
         this.oldCheckInAt = old == null ? null : old.getCheckInAt();
         this.oldCheckOutAt = old == null ? null : old.getCheckOutAt();
+        this.oldBreakMinutes = old == null ? 0 : (int) old.breakTime().toMinutes();
         this.reason = reason;
     }
 

@@ -18,7 +18,7 @@ import org.hibernate.TransactionException;
 import org.hibernate.exception.ConstraintViolationException;
 import org.slf4j.MDC;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.dao.PessimisticLockingFailureException;
+import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -72,9 +72,9 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     }
 
     /** Deadlock or lock timeout: the database cancelled this request in favour of another one. */
-    @ExceptionHandler(PessimisticLockingFailureException.class)
-    ResponseEntity<ApiResponse<Void>> locked(PessimisticLockingFailureException e) {
-        log.warn("409 cancelled by the database because of a simultaneous change", e);
+    @ExceptionHandler(ConcurrencyFailureException.class)
+    ResponseEntity<ApiResponse<Void>> locked(ConcurrencyFailureException e) {
+        log.warn("409 stopped because of a simultaneous change", e);
         return respond(HttpStatus.CONFLICT, "Somebody else changed this at the same moment. Please try again.");
     }
 

@@ -1,6 +1,7 @@
 package com.example.project_management_backend.feature.task.repository;
 
 import com.example.project_management_backend.feature.task.dto.AssigneeCount;
+import com.example.project_management_backend.feature.task.dto.ProjectTaskCount;
 import com.example.project_management_backend.feature.task.dto.TaskStatusCount;
 import com.example.project_management_backend.feature.task.entity.Task;
 import com.example.project_management_backend.feature.task.enums.TaskPriority;
@@ -97,6 +98,13 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
             + "group by t.status")
     List<TaskStatusCount> countVisible(@Param("viewAll") boolean viewAll, @Param("userId") Long userId,
             @Param("assigneeId") Long assigneeId, @Param("today") LocalDate today, @Param("soon") LocalDate soon);
+
+    /** Projects without an open task of the user are left out. */
+    @Query("select new com.example.project_management_backend.feature.task.dto.ProjectTaskCount("
+            + "t.project.id, count(t)) from Task t where t.assignee.id = :userId and t.project.id in :projectIds "
+            + "and t.status <> com.example.project_management_backend.feature.task.enums.TaskStatus.DONE "
+            + "group by t.project.id")
+    List<ProjectTaskCount> countOpen(@Param("userId") Long userId, @Param("projectIds") Collection<Long> projectIds);
 
     @Query(COUNTS + "where t.project.id = :projectId group by t.status")
     List<TaskStatusCount> countInProject(@Param("projectId") Long projectId,
