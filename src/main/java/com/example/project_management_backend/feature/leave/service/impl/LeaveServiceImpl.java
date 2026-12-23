@@ -9,6 +9,7 @@ import com.example.project_management_backend.common.security.Actor;
 import com.example.project_management_backend.common.security.CurrentActorProvider;
 import com.example.project_management_backend.common.security.PermissionCode;
 import com.example.project_management_backend.common.util.SortFields;
+import com.example.project_management_backend.feature.attendance.service.AttendanceRules;
 import com.example.project_management_backend.feature.leave.dto.AbsenceResponse;
 import com.example.project_management_backend.feature.leave.dto.ApplyLeaveRequest;
 import com.example.project_management_backend.feature.leave.dto.LeaveBalanceResponse;
@@ -75,6 +76,7 @@ public class LeaveServiceImpl implements LeaveService {
     private final LeaveAccess leaveAccess;
     private final LeaveLock leaveLock;
     private final WorkCalendar calendar;
+    private final AttendanceRules attendanceRules;
     private final NotificationService notificationService;
     private final CurrentActorProvider currentActorProvider;
     private final LiveEventPublisher livePublisher;
@@ -106,6 +108,9 @@ public class LeaveServiceImpl implements LeaveService {
             }
         }
         slotRepository.flush();
+        if (automatic) {
+            recalculateAttendance(leave);
+        }
         tell(leave, automatic);
         log.info("Leave requested: id={}, userId={}, leaveTypeId={}, {} to {}, days={}, status={}", leave.getId(),
                 plan.user().getId(), plan.type().getId(), leave.getStartDate(), leave.getEndDate(), leave.getDays(),
@@ -172,6 +177,9 @@ public class LeaveServiceImpl implements LeaveService {
         User canceller = userRepository.findById(actor.userId()).orElseThrow();
         leave.cancel(canceller);
         finish(leave);
+        if (approved) {
+            recalculateAttendance(leave);
+        }
         tell(leave, approved);
         log.info("Leave cancelled: id={}, userId={}, wasApproved={}, byUserId={}",
                 id, leave.getUser().getId(), approved, actor.userId());
@@ -220,6 +228,9 @@ public class LeaveServiceImpl implements LeaveService {
             finish(leave);
         }
         requestRepository.flush();
+        if (status == LeaveStatus.APPROVED) {
+            recalculateAttendance(leave);
+        }
         tell(leave, status == LeaveStatus.APPROVED);
         log.info("Leave decided: id={}, userId={}, status={}, byUserId={}",
                 id, leave.getUser().getId(), status, actor.userId());
@@ -352,6 +363,11 @@ public class LeaveServiceImpl implements LeaveService {
     }
 
     /** Gives the days back. */
+    /** Whoever has the morning off is not late. The leave may cover days that are already recorded. */
+    private void recalculateAttendance(LeaveRequest leave) {
+        attendanceRules.recalculate(leave.getUser().getId(), leave.getStartDate(), leave.getEndDate());
+    }
+
     private void finish(LeaveRequest leave) {
         requestRepository.flush();
         slotRepository.deleteOfRequest(leave.getId());

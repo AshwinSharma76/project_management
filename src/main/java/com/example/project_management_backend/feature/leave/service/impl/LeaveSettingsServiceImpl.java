@@ -9,6 +9,7 @@ import com.example.project_management_backend.common.security.Actor;
 import com.example.project_management_backend.common.security.CurrentActorProvider;
 import com.example.project_management_backend.common.security.PermissionCode;
 import com.example.project_management_backend.common.util.SortFields;
+import com.example.project_management_backend.feature.attendance.service.AttendanceRules;
 import com.example.project_management_backend.feature.department.entity.Department;
 import com.example.project_management_backend.feature.department.repository.DepartmentRepository;
 import com.example.project_management_backend.feature.leave.dto.HolidayRequest;
@@ -62,6 +63,7 @@ public class LeaveSettingsServiceImpl implements LeaveSettingsService {
     private final LeaveSlotRepository slotRepository;
     private final DepartmentRepository departmentRepository;
     private final WorkCalendar calendar;
+    private final AttendanceRules attendanceRules;
     private final LeaveLock leaveLock;
     private final CurrentActorProvider currentActorProvider;
     private final LiveEventPublisher livePublisher;
@@ -157,6 +159,7 @@ public class LeaveSettingsServiceImpl implements LeaveSettingsService {
         List<LeaveSlot> slots = slotRepository.findByDate(request.date());
         slots.forEach(s -> s.getRequest().removeDays(LeaveDays.HALF));
         slotRepository.deleteAll(slots);
+        attendanceRules.recalculateHoliday(request.date());
         tell(LiveResource.HOLIDAY, holiday.getId());
         log.info("Holiday added: date={}, half days of leave given back={}, byUserId={}",
                 request.date(), slots.size(), actor.userId());
@@ -170,6 +173,7 @@ public class LeaveSettingsServiceImpl implements LeaveSettingsService {
         Holiday holiday = holidayRepository.findById(id)
                 .orElseThrow(() -> new NotFoundException("Holiday " + id + " was not found"));
         holidayRepository.delete(holiday);
+        attendanceRules.recalculateHoliday(holiday.getDate());
         tell(LiveResource.HOLIDAY, id);
         log.info("Holiday deleted: date={}, byUserId={}", holiday.getDate(), actor.userId());
     }

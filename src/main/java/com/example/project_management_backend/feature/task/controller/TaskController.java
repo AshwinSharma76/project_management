@@ -35,7 +35,8 @@ public class TaskController {
 
     private final TaskService taskService;
 
-    @Operation(summary = "Create a task. Project owner only. The assignee must be the owner or a team member.")
+    @Operation(summary = "Create a task. Project owner and leads. "
+            + "The assignee must be the owner or a team member who is not a viewer.")
     @PostMapping("/projects/{projectId}/tasks")
     @ResponseStatus(HttpStatus.CREATED)
     public ApiResponse<TaskResponse> create(
@@ -52,11 +53,13 @@ public class TaskController {
             @RequestParam(name = "status", required = false) TaskStatus status,
             @RequestParam(name = "priority", required = false) TaskPriority priority,
             @RequestParam(name = "assigneeId", required = false) Long assigneeId,
+            @RequestParam(name = "milestoneId", required = false) Long milestoneId,
             @RequestParam(name = "sort", required = false) String sort,
             @RequestParam(name = "page", defaultValue = "0") @Min(0) @Max(PageResponse.MAX_PAGE) int page,
             @RequestParam(name = "size", defaultValue = "20") @Min(1) @Max(100) int size) {
         return ApiResponse.success("Tasks fetched",
-                taskService.list(projectId, status, priority, assigneeId, new ListQuery(search, sort, page, size)));
+                taskService.list(projectId, status, priority, assigneeId, milestoneId,
+                        new ListQuery(search, sort, page, size)));
     }
 
     @Operation(summary = "List tasks assigned to you in all active projects, earliest due date first. "
@@ -80,13 +83,14 @@ public class TaskController {
         return ApiResponse.success("Task fetched", taskService.get(id));
     }
 
-    @Operation(summary = "Update a task. Project owner only. Leaving out assigneeId removes the assignee.")
+    @Operation(summary = "Update a task. Project owner and leads. "
+            + "Leaving out assigneeId or milestoneId removes it.")
     @PutMapping("/tasks/{id}")
     public ApiResponse<TaskResponse> update(@PathVariable("id") Long id, @Valid @RequestBody TaskRequest request) {
         return ApiResponse.success("Task updated", taskService.update(id, request));
     }
 
-    @Operation(summary = "Change the status. For the assignee and the project owner.")
+    @Operation(summary = "Change the status. For the assignee, the project owner and leads.")
     @PatchMapping("/tasks/{id}/status")
     public ApiResponse<TaskResponse> changeStatus(
             @PathVariable("id") Long id, @Valid @RequestBody TaskStatusRequest request) {

@@ -5,6 +5,7 @@ import com.example.project_management_backend.common.exception.NotFoundException
 import com.example.project_management_backend.common.security.Actor;
 import com.example.project_management_backend.common.security.PermissionCode;
 import com.example.project_management_backend.feature.project.entity.Project;
+import com.example.project_management_backend.feature.project.enums.ProjectRole;
 import com.example.project_management_backend.feature.project.repository.ProjectMemberRepository;
 import com.example.project_management_backend.feature.project.repository.ProjectRepository;
 import lombok.RequiredArgsConstructor;
@@ -13,7 +14,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * Decides whether a project is one of the actor's projects. Everything inside a project follows the same rule.
- * Seeing takes being its owner or a member, managing takes being its owner.
+ * Seeing takes being its owner or a member, managing takes being its owner. A lead of the project plans its tasks and
+ * milestones like the owner, a viewer only reads.
  * PROJECT_VIEW_ALL counts as both for every project.
  */
 @Component
@@ -51,6 +53,39 @@ public class ProjectAccess {
         Project project = findManaged(id, actor);
         requireNotArchived(project);
         return project;
+    }
+
+    /**
+     * For tasks and milestones: the owner with the permission, or a lead without it.
+     *
+     * @return the project, which is not archived
+     */
+    public Project findPlannable(Long id, Actor actor, String permission) {
+        Project project = find(id);
+        if (!isLead(project, actor)) {
+            actor.requirePermission(permission);
+            if (!canManage(project, actor)) {
+                throw new AccessDeniedException("Only the project owner or a project lead can do this");
+            }
+        }
+        requireNotArchived(project);
+        return project;
+    }
+
+    /** @return null for somebody who is not part of the project */
+    public ProjectRole roleOf(Project project, Long userId) {
+        return project.isOwnedBy(userId) ? ProjectRole.OWNER
+                : memberRepository.findRole(project.getId(), userId).orElse(null);
+    }
+
+    public boolean isLead(Project project, Actor actor) {
+        return roleOf(project, actor.userId()) == ProjectRole.LEAD;
+    }
+
+    public void requireNotViewer(Project project, Actor actor) {
+        if (!canManage(project, actor) && roleOf(project, actor.userId()) == ProjectRole.VIEWER) {
+            throw new AccessDeniedException("Viewers of a project can only read");
+        }
     }
 
     public static void requireNotArchived(Project project) {

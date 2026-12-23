@@ -15,7 +15,9 @@ import com.example.project_management_backend.feature.attendance.dto.CorrectAtte
 import com.example.project_management_backend.feature.attendance.dto.MonthResponse;
 import com.example.project_management_backend.feature.attendance.entity.Attendance;
 import com.example.project_management_backend.feature.attendance.enums.DayStatus;
+import com.example.project_management_backend.feature.attendance.enums.WorkMode;
 import com.example.project_management_backend.feature.attendance.repository.AttendanceRepository;
+import com.example.project_management_backend.feature.attendance.service.AttendanceRules;
 import com.example.project_management_backend.feature.attendance.service.AttendanceService;
 import com.example.project_management_backend.feature.leave.entity.LeaveSlot;
 import com.example.project_management_backend.feature.leave.enums.LeaveStatus;
@@ -53,44 +55,50 @@ public class AttendanceServiceImpl implements AttendanceService {
 
     private static final SortFields SORT = new SortFields("date,desc", "a.id").then("u.fullName")
             .value("date", "a.workDate").text("user", "u.fullName").value("checkInAt", "a.checkInAt")
-            .optional("checkOutAt", "a.checkOutAt");
+            .optional("checkOutAt", "a.checkOutAt").value("lateMinutes", "a.lateMinutes")
+            .value("overtimeMinutes", "a.overtimeMinutes");
 
     private final AttendanceRepository attendanceRepository;
     private final UserRepository userRepository;
     private final LeaveSlotRepository leaveSlotRepository;
     private final WorkCalendar workCalendar;
+    private final AttendanceRules rules;
     private final CurrentActorProvider currentActorProvider;
     private final LiveEventPublisher livePublisher;
     private final ZoneId zone;
 
     public AttendanceServiceImpl(AttendanceRepository attendanceRepository, UserRepository userRepository,
-            LeaveSlotRepository leaveSlotRepository, WorkCalendar workCalendar,
+            LeaveSlotRepository leaveSlotRepository, WorkCalendar workCalendar, AttendanceRules rules,
             CurrentActorProvider currentActorProvider, LiveEventPublisher livePublisher,
             @Value("${app.time-zone}") ZoneId zone) {
         this.attendanceRepository = attendanceRepository;
         this.userRepository = userRepository;
         this.leaveSlotRepository = leaveSlotRepository;
         this.workCalendar = workCalendar;
+        this.rules = rules;
         this.currentActorProvider = currentActorProvider;
         this.livePublisher = livePublisher;
         this.zone = zone;
     }
 
     @Override
-    public AttendanceResponse checkIn() {
+    public AttendanceResponse checkIn(WorkMode workMode) {
         Long userId = currentActorProvider.current().userId();
         Instant now = Instant.now();
-        LocalDate today = LocalDate.ofInstant(now, zone);
+        User user = userRepository.findById(userId).orElseThrow();
+        LocalDate today = rules.workDate(user, now);
         if (attendanceRepository.existsByUserIdAndWorkDate(userId, today)) {
             throw new ConflictException("You have already checked in today");
         }
         if (findOpen(userId, now).isPresent()) {
             throw new ConflictException("Check out of your last shift first");
         }
-        Attendance day = attendanceRepository.saveAndFlush(
-                new Attendance(userRepository.findById(userId).orElseThrow(), today, now));
+        Attendance day = rules.newDay(user, today, now, workMode);
+        rules.calculate(day);
+        attendanceRepository.saveAndFlush(day);
         tell(day);
-        log.info("Checked in: userId={}, date={}", userId, today);
+        log.info("Checked in: userId={}, date={}, workMode={}, lateMinutes={}",
+                userId, today, workMode, day.getLateMinutes());
         return AttendanceResponse.from(day);
     }
 
@@ -101,6 +109,7 @@ public class AttendanceServiceImpl implements AttendanceService {
         Attendance day = findOpen(userId, now)
                 .orElseThrow(() -> new ConflictException("You are not checked in"));
         day.checkOut(now);
+        rules.calculate(day);
         attendanceRepository.saveAndFlush(day);
         tell(day);
         log.info("Checked out: userId={}, date={}", userId, day.getWorkDate());
@@ -112,8 +121,10 @@ public class AttendanceServiceImpl implements AttendanceService {
     public AttendanceResponse today() {
         Long userId = currentActorProvider.current().userId();
         Instant now = Instant.now();
+        User user = userRepository.findById(userId).orElseThrow();
+        // The same day a check-in would get now
         return findOpen(userId, now)
-                .or(() -> attendanceRepository.findByUserIdAndWorkDate(userId, LocalDate.ofInstant(now, zone)))
+                .or(() -> attendanceRepository.findByUserIdAndWorkDate(userId, rules.workDate(user, now)))
                 .map(AttendanceResponse::from)
                 .orElse(null);
     }
@@ -159,7 +170,9 @@ public class AttendanceServiceImpl implements AttendanceService {
             List<LeaveSlot> slots = leave.getOrDefault(date, List.of());
             return new AttendanceCalendarResponse.Day(date,
                     statusOf(date, a, slots.size(), holidays.containsKey(date), employedSince), holidays.get(date),
-                    dayLeave(slots), a == null ? null : a.getCheckInAt(), a == null ? null : a.getCheckOutAt());
+                    dayLeave(slots), a == null ? null : a.getCheckInAt(), a == null ? null : a.getCheckOutAt(),
+                    a == null ? null : a.getWorkMode(), a == null ? 0 : a.getLateMinutes(),
+                    a == null ? 0 : a.getOvertimeMinutes());
         }).toList();
         Map<DayStatus, Long> totals = new EnumMap<>(DayStatus.class);
         for (DayStatus status : DayStatus.values()) {
@@ -194,7 +207,8 @@ public class AttendanceServiceImpl implements AttendanceService {
 
     @Override
     @Transactional(readOnly = true)
-    public PageResponse<AttendanceResponse> list(LocalDate from, LocalDate to, Long userId, ListQuery query) {
+    public PageResponse<AttendanceResponse> list(LocalDate from, LocalDate to, Long userId, WorkMode workMode,
+            Boolean late, ListQuery query) {
         Actor actor = actorWith(PermissionCode.ATTENDANCE_VIEW);
         LocalDate last = to == null ? LocalDate.now(zone) : to;
         LocalDate first = from == null ? last : from;
@@ -202,7 +216,7 @@ public class AttendanceServiceImpl implements AttendanceService {
             throw new BadRequestException("The from date cannot be after the to date");
         }
         return PageResponse.from(attendanceRepository
-                .search(actor.level(), first, last, userId, query.pattern(), query.pageable(SORT))
+                .search(actor.level(), first, last, userId, workMode, late, query.pattern(), query.pageable(SORT))
                 .map(AttendanceResponse::from));
     }
 
@@ -217,28 +231,14 @@ public class AttendanceServiceImpl implements AttendanceService {
         }
         Instant in = request.checkInAt() == null ? day.getCheckInAt() : request.checkInAt();
         Instant out = request.checkOutAt() == null ? day.getCheckOutAt() : request.checkOutAt();
-        requireValidTimes(day.getWorkDate(), in, out);
+        rules.requireValidTimes(day, in, out);
         day.correct(in, out, userRepository.findById(actor.userId()).orElseThrow());
+        rules.calculate(day);
         attendanceRepository.saveAndFlush(day);
         tell(day);
         log.info("Attendance corrected: id={}, checkInAt={}, checkOutAt={}, byUserId={}",
                 id, in, out, actor.userId());
         return AttendanceResponse.from(day);
-    }
-
-    private void requireValidTimes(LocalDate workDate, Instant in, Instant out) {
-        Instant now = Instant.now();
-        if (in.isAfter(now) || (out != null && out.isAfter(now))) {
-            throw new BadRequestException("Times cannot be in the future");
-        }
-        // Compared as instants: converting an extreme value to a date would fail
-        if (in.isBefore(workDate.atStartOfDay(zone).toInstant())
-                || !in.isBefore(workDate.plusDays(1).atStartOfDay(zone).toInstant())) {
-            throw new BadRequestException("The check-in must be on " + workDate);
-        }
-        if (out != null && (!out.isAfter(in) || Duration.between(in, out).compareTo(Duration.ofHours(24)) > 0)) {
-            throw new BadRequestException("The check-out must be after the check-in and within 24 hours of it");
-        }
     }
 
     private Optional<Attendance> findOpen(Long userId, Instant now) {

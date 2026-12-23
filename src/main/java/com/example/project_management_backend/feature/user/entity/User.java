@@ -1,5 +1,6 @@
 package com.example.project_management_backend.feature.user.entity;
 
+import com.example.project_management_backend.feature.attendance.entity.Shift;
 import com.example.project_management_backend.feature.department.entity.Department;
 import com.example.project_management_backend.feature.role.entity.Role;
 import jakarta.persistence.Column;
@@ -59,6 +60,11 @@ public class User {
 
     private LocalDate joiningDate;
 
+    /** Null for the default shift. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "shift_id")
+    private Shift shift;
+
     @Column(nullable = false)
     private boolean active = true;
 
@@ -88,6 +94,10 @@ public class User {
         this.department = department;
         this.manager = manager;
         this.joiningDate = joiningDate;
+    }
+
+    public void changeShift(Shift shift) {
+        this.shift = shift;
     }
 
     public void changeRole(Role role) {

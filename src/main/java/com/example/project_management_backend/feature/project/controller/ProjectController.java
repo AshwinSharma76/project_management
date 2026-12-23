@@ -5,6 +5,9 @@ import com.example.project_management_backend.common.dto.ListQuery;
 import com.example.project_management_backend.common.dto.PageResponse;
 import com.example.project_management_backend.feature.project.dto.AddMembersRequest;
 import com.example.project_management_backend.feature.project.dto.ArchiveRequest;
+import com.example.project_management_backend.feature.project.dto.CopyProjectRequest;
+import com.example.project_management_backend.feature.project.dto.CopyProjectResponse;
+import com.example.project_management_backend.feature.project.dto.MemberRoleRequest;
 import com.example.project_management_backend.feature.project.dto.ProjectMemberResponse;
 import com.example.project_management_backend.feature.project.dto.ProjectRequest;
 import com.example.project_management_backend.feature.project.dto.ProjectResponse;
@@ -82,8 +85,8 @@ public class ProjectController {
                 projectService.changeArchived(id, request.archived()));
     }
 
-    @Operation(summary = "List the team of a project. Search looks in full name, username and email. "
-            + "Sort: fullName, username, role, addedAt.")
+    @Operation(summary = "List the team of a project. Search looks in full name and username. "
+            + "Sort: fullName, username, role, projectRole, addedAt.")
     @GetMapping("/{id}/members")
     public ApiResponse<PageResponse<ProjectMemberResponse>> members(
             @PathVariable("id") Long id,
@@ -99,7 +102,26 @@ public class ProjectController {
     @PostMapping("/{id}/members")
     public ApiResponse<List<ProjectMemberResponse>> addMembers(
             @PathVariable("id") Long id, @Valid @RequestBody AddMembersRequest request) {
-        return ApiResponse.success("Project members added", projectService.addMembers(id, request.userIds()));
+        return ApiResponse.success("Project members added",
+                projectService.addMembers(id, request.userIds(), request.role()));
+    }
+
+    @Operation(summary = "Change the role of a team member in this project. Owner only. "
+            + "Whoever becomes VIEWER loses the open tasks.")
+    @PatchMapping("/{id}/members/{userId}")
+    public ApiResponse<ProjectMemberResponse> changeMemberRole(@PathVariable("id") Long id,
+            @PathVariable("userId") Long userId, @Valid @RequestBody MemberRoleRequest request) {
+        return ApiResponse.success("Project member updated",
+                projectService.changeMemberRole(id, userId, request.role()));
+    }
+
+    @Operation(summary = "Create a new project like this one: description, milestones, tasks and team. "
+            + "Tasks start as TODO without assignee; comments and history are not copied.")
+    @PostMapping("/{id}/copy")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ApiResponse<CopyProjectResponse> copy(
+            @PathVariable("id") Long id, @Valid @RequestBody CopyProjectRequest request) {
+        return ApiResponse.success("Project copied", projectService.copy(id, request));
     }
 
     @Operation(summary = "Remove a user from the team. Owner only.")

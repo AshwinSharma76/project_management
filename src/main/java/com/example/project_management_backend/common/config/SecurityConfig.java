@@ -5,6 +5,7 @@ import com.example.project_management_backend.common.filter.RequestLoggingFilter
 import com.example.project_management_backend.common.security.JwtAuthenticationFilter;
 import com.example.project_management_backend.feature.auth.service.AuthService;
 import com.example.project_management_backend.feature.heartbeat.controller.HeartbeatController;
+import com.example.project_management_backend.feature.job.controller.JobController;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.DispatcherType;
 import java.nio.charset.StandardCharsets;
@@ -35,7 +36,8 @@ public class SecurityConfig {
 
     /** Reachable without a token. Everything else, including new endpoints, needs one. */
     public static final String[] PUBLIC_API = {
-        HeartbeatController.PATH, "/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/logout",
+        HeartbeatController.PATH, JobController.PATH,
+        "/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/logout",
         "/api/v1/auth/forgot-password", "/api/v1/auth/reset-password"};
     private static final String[] PUBLIC_PAGES = {
         "/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**", "/error"};

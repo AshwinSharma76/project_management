@@ -7,6 +7,7 @@ import com.example.project_management_backend.feature.task.enums.TaskPriority;
 import com.example.project_management_backend.feature.task.enums.TaskStatus;
 import jakarta.persistence.LockModeType;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
@@ -14,6 +15,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -28,23 +30,34 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
             + "and t.dueDate between :today and :soon then 1 else 0 end)) "
             + "from Task t ";
 
-    @EntityGraph(attributePaths = {"project", "assignee", "createdBy"})
+    @EntityGraph(attributePaths = {"project", "assignee", "createdBy", "milestone"})
     @Query("select t from Task t where t.id = :id")
     Optional<Task> findWithDetailsById(@Param("id") Long id);
 
     /** @param pattern see SearchText */
-    @EntityGraph(attributePaths = {"project", "assignee", "createdBy"})
+    @EntityGraph(attributePaths = {"project", "assignee", "createdBy", "milestone"})
     @Query("select t from Task t left join t.assignee a where t.project.id = :projectId "
             + "and (:status is null or t.status = :status) "
             + "and (:priority is null or t.priority = :priority) "
             + "and (:assigneeId is null or a.id = :assigneeId) "
+            + "and (:milestoneId is null or t.milestone.id = :milestoneId) "
             + "and (lower(t.title) like :pattern escape '!' or lower(t.description) like :pattern escape '!')")
     Page<Task> search(@Param("projectId") Long projectId, @Param("status") TaskStatus status,
             @Param("priority") TaskPriority priority, @Param("assigneeId") Long assigneeId,
+            @Param("milestoneId") Long milestoneId,
             @Param("pattern") String pattern, Pageable pageable);
 
+    List<Task> findByProjectIdOrderByIdAsc(Long projectId);
+
+    @EntityGraph(attributePaths = {"project", "assignee"})
+    List<Task> findWithAssigneeByIdIn(Collection<Long> ids);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Task t set t.milestone = null where t.milestone.id = :milestoneId")
+    int clearMilestone(@Param("milestoneId") Long milestoneId);
+
     /** Leaves out archived projects and projects the user can no longer open. */
-    @EntityGraph(attributePaths = {"project", "assignee", "createdBy"})
+    @EntityGraph(attributePaths = {"project", "assignee", "createdBy", "milestone"})
     @Query("select t from Task t join t.project p where t.assignee.id = :userId and p.archived = false "
             + "and (:viewAll = true or p.owner.id = :userId "
             + "or exists (select m.id from ProjectMember m where m.project = p and m.user.id = :userId)) "

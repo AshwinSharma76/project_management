@@ -35,7 +35,8 @@ public class LeaveAccess {
         if (manager != null && manager.canSignIn() && mayDecide(Actor.from(manager), user)) {
             return List.of(manager);
         }
-        return userRepository.findLeaveAdminsAbove(user.getRole().getLevel());
+        return userRepository.findAboveWithPermissions(user.getRole().getLevel(), PermissionCode.LEAVE_APPROVE,
+                PermissionCode.LEAVE_POLICY_MANAGE);
     }
 
     /** The highest user has nobody above who could decide. */

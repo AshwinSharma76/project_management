@@ -12,6 +12,7 @@ public interface TaskService {
     TaskResponse create(Long projectId, TaskRequest request);
 
     PageResponse<TaskResponse> list(Long projectId, TaskStatus status, TaskPriority priority, Long assigneeId,
+            Long milestoneId,
             ListQuery query);
 
     /** Tasks assigned to the current user, the most urgent due date first. */

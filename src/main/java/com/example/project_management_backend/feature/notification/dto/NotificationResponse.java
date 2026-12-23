@@ -1,23 +1,28 @@
 package com.example.project_management_backend.feature.notification.dto;
 
+import com.example.project_management_backend.feature.attendance.entity.AttendanceCorrection;
+import com.example.project_management_backend.feature.attendance.enums.CorrectionStatus;
 import com.example.project_management_backend.feature.leave.entity.LeaveRequest;
 import com.example.project_management_backend.feature.leave.enums.LeaveStatus;
 import com.example.project_management_backend.feature.notification.entity.Notification;
 import com.example.project_management_backend.feature.notification.enums.NotificationType;
-import com.example.project_management_backend.feature.project.entity.Project;
+import com.example.project_management_backend.feature.task.entity.Task;
 import com.example.project_management_backend.feature.user.dto.UserSummary;
 import java.time.Instant;
 import java.time.LocalDate;
 
 /**
- * @param actor who caused it
- * @param task null for leave notifications, like project
- * @param leave null for task notifications
+ * Exactly one of task, leave and correction is set.
+ *
+ * @param actor who caused it; null for a reminder
+ * @param project of the task
+ * @param commentId for everything about comments
  */
 public record NotificationResponse(Long id, NotificationType type, UserSummary actor, TaskSummary task,
-        ProjectSummary project, LeaveSummary leave, boolean read, Instant createdAt) {
+        ProjectSummary project, Long commentId, LeaveSummary leave, CorrectionSummary correction, boolean read,
+        Instant createdAt) {
 
-    public record TaskSummary(Long id, String title) {
+    public record TaskSummary(Long id, String title, LocalDate dueDate) {
     }
 
     public record ProjectSummary(Long id, String name) {
@@ -26,16 +31,21 @@ public record NotificationResponse(Long id, NotificationType type, UserSummary a
     public record LeaveSummary(Long id, String leaveType, LocalDate startDate, LocalDate endDate, LeaveStatus status) {
     }
 
+    public record CorrectionSummary(Long id, LocalDate date, CorrectionStatus status) {
+    }
+
     public static NotificationResponse from(Notification n) {
+        Task task = n.getTask();
         LeaveRequest leave = n.getLeaveRequest();
-        if (leave != null) {
-            return new NotificationResponse(n.getId(), n.getType(), UserSummary.from(n.getActor()), null, null,
-                    new LeaveSummary(leave.getId(), leave.getLeaveType().getName(), leave.getStartDate(),
-                            leave.getEndDate(), leave.getStatus()), n.getReadAt() != null, n.getCreatedAt());
-        }
-        Project project = n.getTask().getProject();
+        AttendanceCorrection correction = n.getAttendanceCorrection();
         return new NotificationResponse(n.getId(), n.getType(), UserSummary.from(n.getActor()),
-                new TaskSummary(n.getTask().getId(), n.getTask().getTitle()),
-                new ProjectSummary(project.getId(), project.getName()), null, n.getReadAt() != null, n.getCreatedAt());
+                task == null ? null : new TaskSummary(task.getId(), task.getTitle(), task.getDueDate()),
+                task == null ? null : new ProjectSummary(task.getProject().getId(), task.getProject().getName()),
+                n.getComment() == null ? null : n.getComment().getId(),
+                leave == null ? null : new LeaveSummary(leave.getId(), leave.getLeaveType().getName(),
+                        leave.getStartDate(), leave.getEndDate(), leave.getStatus()),
+                correction == null ? null : new CorrectionSummary(correction.getId(), correction.getWorkDate(),
+                        correction.getStatus()),
+                n.getReadAt() != null, n.getCreatedAt());
     }
 }
