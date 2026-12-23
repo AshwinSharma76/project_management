@@ -77,6 +77,10 @@ public class Project {
         this.status = status;
     }
 
+    public void changeOwner(User owner) {
+        this.owner = owner;
+    }
+
     public void setArchived(boolean archived) {
         this.archived = archived;
     }

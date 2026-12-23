@@ -96,6 +96,10 @@ public class Task {
         this.milestone = milestone;
     }
 
+    public void assignTo(User assignee) {
+        this.assignee = assignee;
+    }
+
     public void unassign() {
         this.assignee = null;
     }

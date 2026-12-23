@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -46,6 +47,8 @@ public class NotificationServiceImpl implements NotificationService {
     private static final SortFields SORT = new SortFields("createdAt,desc", "n.id")
             .value("createdAt", "n.createdAt").text("actor", "x.fullName");
     private static final int MAX_SUBJECT = 200;
+    /** In an email about several tasks. */
+    private static final int MAX_LISTED_TASKS = 50;
     private static final String FOOTER =
             "\n\nYou can choose which emails you get in your notification settings.\n";
 
@@ -65,6 +68,20 @@ public class NotificationServiceImpl implements NotificationService {
         deliver(List.of(task.getAssignee()), by, NotificationType.TASK_ASSIGNED,
                 user -> new Notification(user, NotificationType.TASK_ASSIGNED, task, by),
                 by.getFullName() + " assigned you a task: " + task.getTitle(), describe(task));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void tasksHandedOver(Actor actor, User assignee, List<Task> tasks) {
+        User by = userRepository.findById(actor.userId()).orElseThrow();
+        String titles = tasks.stream().limit(MAX_LISTED_TASKS)
+                .map(t -> "- " + t.getTitle() + " (" + t.getProject().getName() + ")")
+                .collect(Collectors.joining("\n"));
+        int more = tasks.size() - MAX_LISTED_TASKS;
+        deliverAll(List.of(assignee), by, NotificationType.TASK_ASSIGNED,
+                user -> tasks.stream().map(t -> new Notification(user, NotificationType.TASK_ASSIGNED, t, by)).toList(),
+                by.getFullName() + " handed over tasks to you: " + tasks.size(),
+                titles + (more > 0 ? "\nand " + more + " more" : ""));
     }
 
     @Override
@@ -147,6 +164,11 @@ public class NotificationServiceImpl implements NotificationService {
     /** @param actor null for a reminder; otherwise left out when among the receivers */
     private void deliver(List<User> receivers, User actor, NotificationType type,
             Function<User, Notification> notification, String subject, String text) {
+        deliverAll(receivers, actor, type, user -> List.of(notification.apply(user)), subject, text);
+    }
+
+    private void deliverAll(List<User> receivers, User actor, NotificationType type,
+            Function<User, List<Notification>> notifications, String subject, String text) {
         Map<Long, ChannelPreference> channels = receivers.isEmpty() ? Map.of()
                 : preferenceService.channels(type, receivers.stream().map(User::getId).toList());
         boolean emails = false;
@@ -156,7 +178,7 @@ public class NotificationServiceImpl implements NotificationService {
                 continue;
             }
             if (channel.inApp()) {
-                notificationRepository.save(notification.apply(receiver));
+                notificationRepository.saveAll(notifications.apply(receiver));
                 tell(receiver.getId());
             }
             if (channel.email() && receiver.canSignIn() && mailService.isConfigured()) {

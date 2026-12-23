@@ -89,12 +89,13 @@ public class UserController {
         return ApiResponse.success("User role changed", userService.changeRole(id, request.roleId()));
     }
 
-    @Operation(summary = "Activate or deactivate a user. Deactivated users are locked out immediately.")
+    @Operation(summary = "Activate or deactivate a user. Deactivated users are locked out immediately. "
+            + "409 while the user still has open work, see handover; ignoreOpenWork skips that.")
     @PatchMapping("/{id}/status")
     public ApiResponse<UserResponse> changeStatus(
             @PathVariable("id") Long id, @Valid @RequestBody UserStatusRequest request) {
-        return ApiResponse.success(
-                request.active() ? "User activated" : "User deactivated", userService.changeStatus(id, request.active()));
+        return ApiResponse.success(request.active() ? "User activated" : "User deactivated",
+                userService.changeStatus(id, request.active(), request.ignoreOpenWork()));
     }
 
     @Operation(summary = "Set a new password for a user who forgot theirs")
@@ -105,7 +106,7 @@ public class UserController {
         return ApiResponse.success("Password reset", null);
     }
 
-    @Operation(summary = "Change your own email address. OTPs and notifications go there. It must be unique (409).")
+    @Operation(summary = "Change your own email address. Only for the administrator (403); others ask one.")
     @PatchMapping("/me/email")
     public ApiResponse<UserResponse> changeOwnEmail(@Valid @RequestBody ChangeOwnEmailRequest request) {
         return ApiResponse.success("Email changed", userService.changeOwnEmail(request));

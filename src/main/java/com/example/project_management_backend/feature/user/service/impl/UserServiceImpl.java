@@ -29,10 +29,12 @@ import com.example.project_management_backend.feature.user.dto.UserRequest;
 import com.example.project_management_backend.feature.user.dto.UserResponse;
 import com.example.project_management_backend.feature.user.entity.User;
 import com.example.project_management_backend.feature.user.repository.UserRepository;
+import com.example.project_management_backend.feature.user.service.HandoverService;
 import com.example.project_management_backend.feature.user.service.UserService;
 import java.time.LocalDate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -58,6 +60,7 @@ public class UserServiceImpl implements UserService {
     private final RefreshTokenRepository refreshTokenRepository;
     private final LoginLockService loginLockService;
     private final PasswordResetService passwordResetService;
+    private final HandoverService handoverService;
     private final DepartmentRepository departmentRepository;
     private final ShiftRepository shiftRepository;
     private final PasswordEncoder passwordEncoder;
@@ -144,9 +147,13 @@ public class UserServiceImpl implements UserService {
     }
 
     @Override
-    public UserResponse changeStatus(Long id, boolean active) {
+    public UserResponse changeStatus(Long id, boolean active, boolean ignoreOpenWork) {
         Actor actor = actorWith(PermissionCode.USER_STATUS);
+        userRepository.lock(id); // not while the work is being handed over
         User user = findManageable(id, actor);
+        if (!active && user.isActive() && !ignoreOpenWork) {
+            handoverService.requireNothingLeft(user);
+        }
         user.setActive(active);
         userRepository.saveAndFlush(user);
         UserResponse response = UserResponse.from(user);
@@ -154,7 +161,8 @@ public class UserServiceImpl implements UserService {
             refreshTokenRepository.revokeAllOfUser(id);
         }
         tell(user, user.getRole().getLevel());
-        log.info("User status changed: id={}, active={}, byUserId={}", id, active, actor.userId());
+        log.info("User status changed: id={}, active={}, ignoreOpenWork={}, byUserId={}",
+                id, active, ignoreOpenWork, actor.userId());
         return response;
     }
 
@@ -167,6 +175,10 @@ public class UserServiceImpl implements UserService {
 
     @Override
     public UserResponse changeOwnEmail(ChangeOwnEmailRequest request) {
+        // Everybody else has somebody above who can do it
+        if (currentActorProvider.current().level() != Role.ADMINISTRATOR_LEVEL) {
+            throw new AccessDeniedException("Ask an administrator to change your email address");
+        }
         User user = findSelf(request.currentPassword());
         requireFreeLogins(user.getUsername(), request.email(), user.getId());
         user.update(user.getFullName(), user.getUsername(), request.email());
@@ -219,8 +231,9 @@ public class UserServiceImpl implements UserService {
         return actor;
     }
 
+    /** The administrator is treated like an account that does not exist, also for the administrator. */
     private User findManageable(Long id, Actor actor) {
-        User user = userRepository.findWithRoleById(id)
+        User user = userRepository.findWithRoleById(id).filter(u -> !u.getRole().isAdministrator())
                 .orElseThrow(() -> new NotFoundException("User " + id + " was not found"));
         actor.requireAuthorityOver(user.getRole().getLevel());
         return user;
@@ -277,7 +290,7 @@ public class UserServiceImpl implements UserService {
     }
 
     private Role findAssignableRole(Long roleId, Actor actor) {
-        Role role = roleRepository.findById(roleId)
+        Role role = roleRepository.findById(roleId).filter(r -> !r.isAdministrator())
                 .orElseThrow(() -> new NotFoundException("Role " + roleId + " was not found"));
         actor.requireAuthorityOver(role.getLevel());
         if (!role.isActive()) {

@@ -34,10 +34,11 @@ public interface ProjectMemberRepository extends JpaRepository<ProjectMember, Lo
     @EntityGraph(attributePaths = {"user", "user.role"})
     List<ProjectMember> findByProjectIdOrderByUserFullNameAscIdAsc(Long projectId);
 
-    /** @param pattern see SearchText. Not for emails, which team members do not see. */
+    /** @param pattern see SearchText. Not for emails and the login of the administrator, which members do not see. */
     @EntityGraph(attributePaths = {"user", "user.role"})
     @Query("select m from ProjectMember m join m.user u where m.project.id = :projectId "
-            + "and (lower(u.fullName) like :pattern escape '!' or lower(u.username) like :pattern escape '!')")
+            + "and (lower(u.fullName) like :pattern escape '!' "
+            + "or u.role.level > 1 and lower(u.username) like :pattern escape '!')")
     Page<ProjectMember> search(@Param("projectId") Long projectId, @Param("pattern") String pattern,
             Pageable pageable);
 

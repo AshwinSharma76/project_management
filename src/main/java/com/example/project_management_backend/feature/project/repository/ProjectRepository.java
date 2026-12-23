@@ -34,6 +34,9 @@ public interface ProjectRepository extends JpaRepository<Project, Long> {
             @Param("archived") boolean archived, @Param("status") ProjectStatus status,
             @Param("ownerId") Long ownerId, @Param("pattern") String pattern, Pageable pageable);
 
+    /** Without archived ones. */
+    List<Project> findByOwnerIdAndArchivedFalseOrderByNameAscIdAsc(Long ownerId);
+
     /** Those of the users who own the project or are in its team. */
     @Query("select u.id from User u where u.id in :userIds "
             + "and (exists (select p.id from Project p where p.id = :projectId and p.owner = u) "

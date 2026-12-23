@@ -33,3 +33,5 @@ databaseChangeLog:
       file: db/changelog/changes/016-attendance-breaks.sql
   - include:
       file: db/changelog/changes/017-access.sql
+  - include:
+      file: db/changelog/changes/018-permission-descriptions.sql

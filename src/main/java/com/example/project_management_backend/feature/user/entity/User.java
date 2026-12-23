@@ -108,6 +108,15 @@ public class User {
         this.joiningDate = joiningDate;
     }
 
+    /** The login name of the administrator is nobody else's business: it is enough to lock the account. */
+    public String getPublicUsername() {
+        return role.isAdministrator() ? null : username;
+    }
+
+    public void changeManager(User manager) {
+        this.manager = manager;
+    }
+
     public void changeShift(Shift shift) {
         this.shift = shift;
     }

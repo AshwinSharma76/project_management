@@ -24,12 +24,12 @@ public interface UserService {
 
     UserResponse changeRole(Long id, Long roleId);
 
-    UserResponse changeStatus(Long id, boolean active);
+    UserResponse changeStatus(Long id, boolean active, boolean ignoreOpenWork);
 
     void resetPassword(Long id, String newPassword);
 
     /** Needs no permission: everybody may change their own password. */
-    /** Where OTPs and notifications go. Needs the current password. */
+    /** Only for the administrator, whom nobody else can edit. Needs the current password. */
     UserResponse changeOwnEmail(ChangeOwnEmailRequest request);
 
     void changeOwnPassword(ChangeOwnPasswordRequest request);
