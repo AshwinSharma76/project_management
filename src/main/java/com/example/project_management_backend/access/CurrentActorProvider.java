@@ -2,6 +2,6 @@ package com.example.project_management_backend.access;
 
 public interface CurrentActorProvider {
 
-    /** Reads the current state on every call, so role and permission changes apply immediately. */
+    /** The logged-in user, read from the database for this request. */
     Actor current();
 }

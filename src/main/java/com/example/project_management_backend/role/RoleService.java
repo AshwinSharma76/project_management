@@ -8,6 +8,7 @@ import com.example.project_management_backend.permission.Permission;
 import com.example.project_management_backend.permission.PermissionCode;
 import com.example.project_management_backend.permission.PermissionRepository;
 import com.example.project_management_backend.permission.PermissionResponse;
+import com.example.project_management_backend.user.UserRepository;
 import java.util.List;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
@@ -23,6 +24,7 @@ public class RoleService {
 
     private final RoleRepository roleRepository;
     private final PermissionRepository permissionRepository;
+    private final UserRepository userRepository;
     private final CurrentActorProvider currentActorProvider;
 
     public RoleResponse create(RoleRequest request) {
@@ -33,7 +35,7 @@ public class RoleService {
         }
         Role role = new Role(request.name(), request.description(), request.level());
         role = roleRepository.saveAndFlush(role);
-        log.info("Role created: id={}, level={}, actorLevel={}", role.getId(), role.getLevel(), actor.level());
+        log.info("Role created: id={}, level={}, byUserId={}", role.getId(), role.getLevel(), actor.userId());
         return RoleResponse.from(role);
     }
 
@@ -60,17 +62,19 @@ public class RoleService {
         int oldLevel = role.getLevel();
         role.update(request.name(), request.description(), request.level());
         roleRepository.saveAndFlush(role);
-        log.info("Role updated: id={}, level={}->{}, actorLevel={}", id, oldLevel, role.getLevel(), actor.level());
+        log.info("Role updated: id={}, level={}->{}, byUserId={}", id, oldLevel, role.getLevel(), actor.userId());
         return RoleResponse.from(role);
     }
 
-    // Module 2 (Users): refuse to deactivate a role that still has users.
     public RoleResponse changeStatus(Long id, boolean active) {
         Actor actor = actorWith(PermissionCode.ROLE_STATUS);
         Role role = findManageable(id, actor);
+        if (!active && userRepository.existsByRoleId(id)) {
+            throw new ConflictException("Move the users of this role to another role before deactivating it");
+        }
         role.setActive(active);
         roleRepository.saveAndFlush(role);
-        log.info("Role status changed: id={}, active={}, actorLevel={}", id, active, actor.level());
+        log.info("Role status changed: id={}, active={}, byUserId={}", id, active, actor.userId());
         return RoleResponse.from(role);
     }
 
@@ -91,7 +95,7 @@ public class RoleService {
         permissions.forEach(p -> actor.requirePermission(p.getCode()));
         role.addPermissions(permissions);
         roleRepository.flush();
-        log.info("Permissions assigned: roleId={}, permissionIds={}, actorLevel={}", id, permissionIds, actor.level());
+        log.info("Permissions assigned: roleId={}, permissionIds={}, byUserId={}", id, permissionIds, actor.userId());
         return PermissionResponse.from(role.getPermissions());
     }
 
@@ -102,7 +106,7 @@ public class RoleService {
             throw new NotFoundException("Role " + id + " does not have permission " + permissionId);
         }
         roleRepository.flush();
-        log.info("Permission revoked: roleId={}, permissionId={}, actorLevel={}", id, permissionId, actor.level());
+        log.info("Permission revoked: roleId={}, permissionId={}, byUserId={}", id, permissionId, actor.userId());
     }
 
     private Actor actorWith(String permission) {

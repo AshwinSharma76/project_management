@@ -15,6 +15,7 @@ import com.example.project_management_backend.common.ConflictException;
 import com.example.project_management_backend.common.NotFoundException;
 import com.example.project_management_backend.permission.Permission;
 import com.example.project_management_backend.permission.PermissionRepository;
+import com.example.project_management_backend.user.UserRepository;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -36,12 +37,13 @@ class RoleServiceTest {
 
     @Mock RoleRepository roles;
     @Mock PermissionRepository permissions;
+    @Mock UserRepository users;
     @Mock CurrentActorProvider actorProvider;
     @InjectMocks RoleService service;
 
     @BeforeEach
     void actAsAdmin() {
-        lenient().when(actorProvider.current()).thenReturn(new Actor(2, ROLE_PERMISSIONS));
+        lenient().when(actorProvider.current()).thenReturn(new Actor(1L, 2, ROLE_PERMISSIONS));
         lenient().when(roles.saveAndFlush(any())).thenAnswer(i -> i.getArgument(0));
     }
 
@@ -119,6 +121,14 @@ class RoleServiceTest {
         assertThat(service.changeStatus(10L, false).active()).isFalse();
         assertThat(role.isActive()).isFalse();
         verify(roles, never()).delete(any());
+    }
+
+    @Test
+    void cannotDeactivateRoleThatStillHasUsers() {
+        Role role = existingRole(3);
+        when(users.existsByRoleId(10L)).thenReturn(true);
+        assertThatThrownBy(() -> service.changeStatus(10L, false)).isInstanceOf(ConflictException.class);
+        assertThat(role.isActive()).isTrue();
     }
 
     @Test
