@@ -34,25 +34,36 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
 
     /** @param pattern see SearchText */
     @EntityGraph(attributePaths = {"project", "assignee", "createdBy"})
-    @Query("select t from Task t where t.project.id = :projectId "
+    @Query("select t from Task t left join t.assignee a where t.project.id = :projectId "
             + "and (:status is null or t.status = :status) "
             + "and (:priority is null or t.priority = :priority) "
-            + "and (:assigneeId is null or t.assignee.id = :assigneeId) "
-            + "and (lower(t.title) like :pattern escape '!' or lower(t.description) like :pattern escape '!') "
-            + "order by t.createdAt desc, t.id desc")
+            + "and (:assigneeId is null or a.id = :assigneeId) "
+            + "and (lower(t.title) like :pattern escape '!' or lower(t.description) like :pattern escape '!')")
     Page<Task> search(@Param("projectId") Long projectId, @Param("status") TaskStatus status,
             @Param("priority") TaskPriority priority, @Param("assigneeId") Long assigneeId,
             @Param("pattern") String pattern, Pageable pageable);
 
     /** Leaves out archived projects and projects the user can no longer open. */
     @EntityGraph(attributePaths = {"project", "assignee", "createdBy"})
-    @Query("select t from Task t where t.assignee.id = :userId and t.project.archived = false "
-            + "and (:viewAll = true or t.project.owner.id = :userId "
-            + "or exists (select m.id from ProjectMember m where m.project = t.project and m.user.id = :userId)) "
-            + "and (:status is null or t.status = :status) "
-            + "order by t.dueDate asc nulls last, t.id desc")
+    @Query("select t from Task t join t.project p where t.assignee.id = :userId and p.archived = false "
+            + "and (:viewAll = true or p.owner.id = :userId "
+            + "or exists (select m.id from ProjectMember m where m.project = p and m.user.id = :userId)) "
+            + "and (:status is null or t.status = :status) and (:priority is null or t.priority = :priority) "
+            + "and (lower(t.title) like :pattern escape '!' or lower(t.description) like :pattern escape '!' "
+            + "or lower(p.name) like :pattern escape '!')")
     Page<Task> findAssignedTo(@Param("userId") Long userId, @Param("viewAll") boolean viewAll,
-            @Param("status") TaskStatus status, Pageable pageable);
+            @Param("status") TaskStatus status, @Param("priority") TaskPriority priority,
+            @Param("pattern") String pattern, Pageable pageable);
+
+    /** Open tasks due in this time, without archived projects and projects the viewer cannot open. */
+    @EntityGraph(attributePaths = "project")
+    @Query("select t from Task t where t.assignee.id = :assigneeId and t.dueDate between :from and :to "
+            + "and t.status <> com.example.project_management_backend.feature.task.enums.TaskStatus.DONE "
+            + "and t.project.archived = false and (:viewAll = true or t.project.owner.id = :viewerId "
+            + "or exists (select m.id from ProjectMember m where m.project = t.project and m.user.id = :viewerId)) "
+            + "order by t.dueDate, t.id")
+    List<Task> findDueBetween(@Param("assigneeId") Long assigneeId, @Param("from") LocalDate from,
+            @Param("to") LocalDate to, @Param("viewAll") boolean viewAll, @Param("viewerId") Long viewerId);
 
     /** Locked, because the caller is about to take them away from the user. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)

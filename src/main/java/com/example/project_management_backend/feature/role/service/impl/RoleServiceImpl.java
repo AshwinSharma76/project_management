@@ -1,10 +1,16 @@
 package com.example.project_management_backend.feature.role.service.impl;
 
+import com.example.project_management_backend.common.dto.ListQuery;
+import com.example.project_management_backend.common.dto.PageResponse;
 import com.example.project_management_backend.common.exception.ConflictException;
 import com.example.project_management_backend.common.exception.NotFoundException;
 import com.example.project_management_backend.common.security.Actor;
 import com.example.project_management_backend.common.security.CurrentActorProvider;
 import com.example.project_management_backend.common.security.PermissionCode;
+import com.example.project_management_backend.common.util.SortFields;
+import com.example.project_management_backend.feature.live.dto.LiveEvent;
+import com.example.project_management_backend.feature.live.enums.LiveResource;
+import com.example.project_management_backend.feature.live.service.LiveEventPublisher;
 import com.example.project_management_backend.feature.permission.dto.PermissionResponse;
 import com.example.project_management_backend.feature.permission.entity.Permission;
 import com.example.project_management_backend.feature.permission.repository.PermissionRepository;
@@ -27,10 +33,14 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class RoleServiceImpl implements RoleService {
 
+    private static final SortFields SORT = new SortFields("level", "r.id").then("r.name")
+            .value("level", "r.level").text("name", "r.name").value("createdAt", "r.createdAt");
+
     private final RoleRepository roleRepository;
     private final PermissionRepository permissionRepository;
     private final UserRepository userRepository;
     private final CurrentActorProvider currentActorProvider;
+    private final LiveEventPublisher livePublisher;
 
     @Override
     public RoleResponse create(RoleRequest request) {
@@ -41,17 +51,18 @@ public class RoleServiceImpl implements RoleService {
         }
         Role role = new Role(request.name(), request.description(), request.level());
         role = roleRepository.saveAndFlush(role);
+        tell(role.getId());
         log.info("Role created: id={}, level={}, byUserId={}", role.getId(), role.getLevel(), actor.userId());
         return RoleResponse.from(role);
     }
 
     @Transactional(readOnly = true)
     @Override
-    public List<RoleResponse> list() {
+    public PageResponse<RoleResponse> list(Boolean active, ListQuery query) {
         Actor actor = actorWith(PermissionCode.ROLE_VIEW);
-        return roleRepository.findByLevelGreaterThanOrderByLevelAscNameAsc(actor.level()).stream()
-                .map(RoleResponse::from)
-                .toList();
+        return PageResponse.from(roleRepository
+                .search(actor.level(), active, query.pattern(), query.pageable(SORT))
+                .map(RoleResponse::from));
     }
 
     @Transactional(readOnly = true)
@@ -71,6 +82,7 @@ public class RoleServiceImpl implements RoleService {
         int oldLevel = role.getLevel();
         role.update(request.name(), request.description(), request.level());
         roleRepository.saveAndFlush(role);
+        tell(id);
         log.info("Role updated: id={}, level={}->{}, byUserId={}", id, oldLevel, role.getLevel(), actor.userId());
         return RoleResponse.from(role);
     }
@@ -84,6 +96,7 @@ public class RoleServiceImpl implements RoleService {
         }
         role.setActive(active);
         roleRepository.saveAndFlush(role);
+        tell(id);
         log.info("Role status changed: id={}, active={}, byUserId={}", id, active, actor.userId());
         return RoleResponse.from(role);
     }
@@ -107,6 +120,7 @@ public class RoleServiceImpl implements RoleService {
         permissions.forEach(p -> actor.requirePermission(p.getCode()));
         role.addPermissions(permissions);
         roleRepository.flush();
+        tell(id);
         log.info("Permissions assigned: roleId={}, permissionIds={}, byUserId={}", id, permissionIds, actor.userId());
         return PermissionResponse.from(role.getPermissions());
     }
@@ -119,7 +133,13 @@ public class RoleServiceImpl implements RoleService {
             throw new NotFoundException("Role " + id + " does not have permission " + permissionId);
         }
         roleRepository.flush();
+        tell(id);
         log.info("Permission revoked: roleId={}, permissionId={}, byUserId={}", id, permissionId, actor.userId());
+    }
+
+    /** Everybody: the permissions of the own role may have changed. */
+    private void tell(Long id) {
+        livePublisher.publish(LiveEvent.of(LiveResource.ROLE, id).toEveryone());
     }
 
     private Actor actorWith(String permission) {

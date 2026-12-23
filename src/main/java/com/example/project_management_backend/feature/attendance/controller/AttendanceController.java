@@ -1,7 +1,9 @@
 package com.example.project_management_backend.feature.attendance.controller;
 
 import com.example.project_management_backend.common.dto.ApiResponse;
+import com.example.project_management_backend.common.dto.ListQuery;
 import com.example.project_management_backend.common.dto.PageResponse;
+import com.example.project_management_backend.feature.attendance.dto.AttendanceCalendarResponse;
 import com.example.project_management_backend.feature.attendance.dto.AttendanceResponse;
 import com.example.project_management_backend.feature.attendance.dto.CorrectAttendanceRequest;
 import com.example.project_management_backend.feature.attendance.dto.MonthResponse;
@@ -63,7 +65,18 @@ public class AttendanceController {
         return ApiResponse.success("Attendance fetched", attendanceService.myMonth(month));
     }
 
-    @Operation(summary = "Attendance of users below your level, newest day first. Without dates: today.")
+    @Operation(summary = "Every day of a month: present, half day, leave, holiday, weekend or absent. "
+            + "With userId: somebody below your level.")
+    @GetMapping("/calendar")
+    public ApiResponse<AttendanceCalendarResponse> calendar(
+            @Parameter(schema = @Schema(type = "string", example = "2026-12"))
+            @RequestParam(name = "month", required = false) @DateTimeFormat(pattern = "yyyy-MM") YearMonth month,
+            @RequestParam(name = "userId", required = false) Long userId) {
+        return ApiResponse.success("Attendance fetched", attendanceService.calendar(month, userId));
+    }
+
+    @Operation(summary = "Attendance of users below your level, newest day first. Without dates: today. "
+            + "Search looks in full name and username. Sort: date, user, checkInAt, checkOutAt.")
     @GetMapping
     public ApiResponse<PageResponse<AttendanceResponse>> list(
             @RequestParam(name = "from", required = false)
@@ -71,9 +84,12 @@ public class AttendanceController {
             @RequestParam(name = "to", required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(name = "userId", required = false) Long userId,
+            @RequestParam(name = "search", required = false) String search,
+            @RequestParam(name = "sort", required = false) String sort,
             @RequestParam(name = "page", defaultValue = "0") @Min(0) @Max(PageResponse.MAX_PAGE) int page,
             @RequestParam(name = "size", defaultValue = "20") @Min(1) @Max(100) int size) {
-        return ApiResponse.success("Attendance fetched", attendanceService.list(from, to, userId, page, size));
+        return ApiResponse.success("Attendance fetched",
+                attendanceService.list(from, to, userId, new ListQuery(search, sort, page, size)));
     }
 
     @Operation(summary = "Correct the times of a day, for example after a forgotten check-out")

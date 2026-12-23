@@ -1,6 +1,7 @@
 package com.example.project_management_backend.feature.project.controller;
 
 import com.example.project_management_backend.common.dto.ApiResponse;
+import com.example.project_management_backend.common.dto.ListQuery;
 import com.example.project_management_backend.common.dto.PageResponse;
 import com.example.project_management_backend.feature.project.dto.AddMembersRequest;
 import com.example.project_management_backend.feature.project.dto.ArchiveRequest;
@@ -44,17 +45,20 @@ public class ProjectController {
         return ApiResponse.success("Project created", projectService.create(request));
     }
 
-    @Operation(summary = "List projects you own or work on (all projects with PROJECT_VIEW_ALL), newest first")
+    @Operation(summary = "List projects you own or work on (all projects with PROJECT_VIEW_ALL), newest first. "
+            + "Search looks in name and description. "
+            + "Sort: name, status, owner, startDate, endDate, createdAt, updatedAt.")
     @GetMapping
     public ApiResponse<PageResponse<ProjectResponse>> list(
             @RequestParam(name = "search", required = false) String search,
             @RequestParam(name = "status", required = false) ProjectStatus status,
             @RequestParam(name = "ownerId", required = false) Long ownerId,
             @RequestParam(name = "archived", defaultValue = "false") boolean archived,
+            @RequestParam(name = "sort", required = false) String sort,
             @RequestParam(name = "page", defaultValue = "0") @Min(0) @Max(PageResponse.MAX_PAGE) int page,
             @RequestParam(name = "size", defaultValue = "20") @Min(1) @Max(100) int size) {
         return ApiResponse.success("Projects fetched",
-                projectService.list(search, status, ownerId, archived, page, size));
+                projectService.list(status, ownerId, archived, new ListQuery(search, sort, page, size)));
     }
 
     @Operation(summary = "Get one project")
@@ -78,10 +82,17 @@ public class ProjectController {
                 projectService.changeArchived(id, request.archived()));
     }
 
-    @Operation(summary = "List the team of a project")
+    @Operation(summary = "List the team of a project. Search looks in full name, username and email. "
+            + "Sort: fullName, username, role, addedAt.")
     @GetMapping("/{id}/members")
-    public ApiResponse<List<ProjectMemberResponse>> members(@PathVariable("id") Long id) {
-        return ApiResponse.success("Project members fetched", projectService.members(id));
+    public ApiResponse<PageResponse<ProjectMemberResponse>> members(
+            @PathVariable("id") Long id,
+            @RequestParam(name = "search", required = false) String search,
+            @RequestParam(name = "sort", required = false) String sort,
+            @RequestParam(name = "page", defaultValue = "0") @Min(0) @Max(PageResponse.MAX_PAGE) int page,
+            @RequestParam(name = "size", defaultValue = "20") @Min(1) @Max(100) int size) {
+        return ApiResponse.success("Project members fetched",
+                projectService.members(id, new ListQuery(search, sort, page, size)));
     }
 
     @Operation(summary = "Add active users below your own level to the team. Owner only.")

@@ -1,6 +1,7 @@
 package com.example.project_management_backend.feature.task.controller;
 
 import com.example.project_management_backend.common.dto.ApiResponse;
+import com.example.project_management_backend.common.dto.ListQuery;
 import com.example.project_management_backend.common.dto.PageResponse;
 import com.example.project_management_backend.feature.task.dto.TaskRequest;
 import com.example.project_management_backend.feature.task.dto.TaskResponse;
@@ -42,7 +43,8 @@ public class TaskController {
         return ApiResponse.success("Task created", taskService.create(projectId, request));
     }
 
-    @Operation(summary = "List the tasks of a project, newest first. Search looks in title and description.")
+    @Operation(summary = "List the tasks of a project, newest first. Search looks in title and description. "
+            + "Sort: title, status, priority, assignee, dueDate, createdAt, updatedAt.")
     @GetMapping("/projects/{projectId}/tasks")
     public ApiResponse<PageResponse<TaskResponse>> list(
             @PathVariable("projectId") Long projectId,
@@ -50,19 +52,26 @@ public class TaskController {
             @RequestParam(name = "status", required = false) TaskStatus status,
             @RequestParam(name = "priority", required = false) TaskPriority priority,
             @RequestParam(name = "assigneeId", required = false) Long assigneeId,
+            @RequestParam(name = "sort", required = false) String sort,
             @RequestParam(name = "page", defaultValue = "0") @Min(0) @Max(PageResponse.MAX_PAGE) int page,
             @RequestParam(name = "size", defaultValue = "20") @Min(1) @Max(100) int size) {
         return ApiResponse.success("Tasks fetched",
-                taskService.list(projectId, search, status, priority, assigneeId, page, size));
+                taskService.list(projectId, status, priority, assigneeId, new ListQuery(search, sort, page, size)));
     }
 
-    @Operation(summary = "List tasks assigned to you in all active projects, earliest due date first")
+    @Operation(summary = "List tasks assigned to you in all active projects, earliest due date first. "
+            + "Search looks in title, description and project name. "
+            + "Sort: title, status, priority, project, dueDate, createdAt, updatedAt.")
     @GetMapping("/tasks/my")
     public ApiResponse<PageResponse<TaskResponse>> listMine(
+            @RequestParam(name = "search", required = false) String search,
             @RequestParam(name = "status", required = false) TaskStatus status,
+            @RequestParam(name = "priority", required = false) TaskPriority priority,
+            @RequestParam(name = "sort", required = false) String sort,
             @RequestParam(name = "page", defaultValue = "0") @Min(0) @Max(PageResponse.MAX_PAGE) int page,
             @RequestParam(name = "size", defaultValue = "20") @Min(1) @Max(100) int size) {
-        return ApiResponse.success("Tasks fetched", taskService.listMine(status, page, size));
+        return ApiResponse.success("Tasks fetched",
+                taskService.listMine(status, priority, new ListQuery(search, sort, page, size)));
     }
 
     @Operation(summary = "Get one task")

@@ -1,12 +1,13 @@
 package com.example.project_management_backend.feature.task.service.impl;
 
+import com.example.project_management_backend.common.dto.ListQuery;
 import com.example.project_management_backend.common.dto.PageResponse;
 import com.example.project_management_backend.common.exception.ConflictException;
 import com.example.project_management_backend.common.exception.NotFoundException;
 import com.example.project_management_backend.common.security.Actor;
 import com.example.project_management_backend.common.security.CurrentActorProvider;
 import com.example.project_management_backend.common.security.PermissionCode;
-import com.example.project_management_backend.common.util.SearchText;
+import com.example.project_management_backend.common.util.SortFields;
 import com.example.project_management_backend.feature.activity.dto.Change;
 import com.example.project_management_backend.feature.activity.enums.ActivityType;
 import com.example.project_management_backend.feature.activity.service.ActivityService;
@@ -27,7 +28,6 @@ import java.util.ArrayList;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,6 +38,9 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional
 public class TaskServiceImpl implements TaskService {
+
+    private static final SortFields SORT = sortFields("createdAt,desc").text("assignee", "a.fullName");
+    private static final SortFields MY_SORT = sortFields("dueDate").text("project", "p.name");
 
     private final TaskRepository taskRepository;
     private final ProjectMemberRepository memberRepository;
@@ -69,21 +72,21 @@ public class TaskServiceImpl implements TaskService {
 
     @Override
     @Transactional(readOnly = true)
-    public PageResponse<TaskResponse> list(Long projectId, String search, TaskStatus status, TaskPriority priority,
-            Long assigneeId, int page, int size) {
+    public PageResponse<TaskResponse> list(Long projectId, TaskStatus status, TaskPriority priority, Long assigneeId,
+            ListQuery query) {
         projectAccess.findVisible(projectId, actorWith(PermissionCode.TASK_VIEW));
         return PageResponse.from(taskRepository
-                .search(projectId, status, priority, assigneeId, SearchText.toLikePattern(search),
-                        PageRequest.of(page, size))
+                .search(projectId, status, priority, assigneeId, query.pattern(), query.pageable(SORT))
                 .map(TaskResponse::from));
     }
 
     @Override
     @Transactional(readOnly = true)
-    public PageResponse<TaskResponse> listMine(TaskStatus status, int page, int size) {
+    public PageResponse<TaskResponse> listMine(TaskStatus status, TaskPriority priority, ListQuery query) {
         Actor actor = actorWith(PermissionCode.TASK_VIEW);
         return PageResponse.from(taskRepository
-                .findAssignedTo(actor.userId(), ProjectAccess.canAccessAll(actor), status, PageRequest.of(page, size))
+                .findAssignedTo(actor.userId(), ProjectAccess.canAccessAll(actor), status, priority,
+                        query.pattern(), query.pageable(MY_SORT))
                 .map(TaskResponse::from));
     }
 
@@ -145,6 +148,13 @@ public class TaskServiceImpl implements TaskService {
         }
         log.info("Task status changed: id={}, {}->{}, byUserId={}", id, old, status, actor.userId());
         return TaskResponse.from(task);
+    }
+
+    private static SortFields sortFields(String usual) {
+        return new SortFields(usual, "t.id").text("title", "t.title")
+                .constant("status", "t.status", TaskStatus.values())
+                .constant("priority", "t.priority", TaskPriority.values()).optional("dueDate", "t.dueDate")
+                .value("createdAt", "t.createdAt").value("updatedAt", "t.updatedAt");
     }
 
     private Actor actorWith(String permission) {

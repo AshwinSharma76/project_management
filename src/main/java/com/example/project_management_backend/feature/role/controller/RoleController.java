@@ -1,6 +1,8 @@
 package com.example.project_management_backend.feature.role.controller;
 
 import com.example.project_management_backend.common.dto.ApiResponse;
+import com.example.project_management_backend.common.dto.ListQuery;
+import com.example.project_management_backend.common.dto.PageResponse;
 import com.example.project_management_backend.feature.permission.dto.PermissionResponse;
 import com.example.project_management_backend.feature.role.dto.AssignPermissionsRequest;
 import com.example.project_management_backend.feature.role.dto.RoleRequest;
@@ -10,6 +12,8 @@ import com.example.project_management_backend.feature.role.service.RoleService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -21,6 +25,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -39,10 +44,16 @@ public class RoleController {
         return ApiResponse.success("Role created", roleService.create(request));
     }
 
-    @Operation(summary = "List roles below your own level")
+    @Operation(summary = "List roles below your own level. Search looks in name and description. "
+            + "Sort: level, name, createdAt.")
     @GetMapping
-    public ApiResponse<List<RoleResponse>> list() {
-        return ApiResponse.success("Roles fetched", roleService.list());
+    public ApiResponse<PageResponse<RoleResponse>> list(
+            @RequestParam(name = "search", required = false) String search,
+            @RequestParam(name = "active", required = false) Boolean active,
+            @RequestParam(name = "sort", required = false) String sort,
+            @RequestParam(name = "page", defaultValue = "0") @Min(0) @Max(PageResponse.MAX_PAGE) int page,
+            @RequestParam(name = "size", defaultValue = "20") @Min(1) @Max(100) int size) {
+        return ApiResponse.success("Roles fetched", roleService.list(active, new ListQuery(search, sort, page, size)));
     }
 
     @Operation(summary = "Get one role")

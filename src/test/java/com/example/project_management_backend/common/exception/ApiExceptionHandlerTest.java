@@ -14,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.example.project_management_backend.common.config.SecurityConfig;
+import com.example.project_management_backend.common.dto.PageResponse;
 import com.example.project_management_backend.common.security.Actor;
 import com.example.project_management_backend.feature.auth.service.AuthService;
 import com.example.project_management_backend.feature.role.controller.RoleController;
@@ -59,7 +60,7 @@ class ApiExceptionHandlerTest {
 
     @Test
     void unexpectedErrorIsLoggedButNotLeaked(CapturedOutput output) throws Exception {
-        when(roleService.list()).thenThrow(new IllegalStateException("internal-detail"));
+        when(roleService.list(any(), any())).thenThrow(new IllegalStateException("internal-detail"));
 
         String requestId = mvc.perform(get("/api/v1/roles"))
                 .andExpect(status().isInternalServerError())
@@ -81,7 +82,7 @@ class ApiExceptionHandlerTest {
     @ParameterizedTest
     @MethodSource("exceptions")
     void everyExceptionHasItsStatusAndMessage(RuntimeException e, int status) throws Exception {
-        when(roleService.list()).thenThrow(e);
+        when(roleService.list(any(), any())).thenThrow(e);
         mvc.perform(get("/api/v1/roles")).andExpect(status().is(status))
                 .andExpect(jsonPath("$.success").value(false)).andExpect(jsonPath("$.message").value("m"));
     }
@@ -90,7 +91,7 @@ class ApiExceptionHandlerTest {
     void unreachableDatabaseIsServiceUnavailable(CapturedOutput output) throws Exception {
         RuntimeException down =
                 new CannotCreateTransactionException("x", new SQLTransientConnectionException("db-host"));
-        when(roleService.list()).thenThrow(down);
+        when(roleService.list(any(), any())).thenThrow(down);
         mvc.perform(get("/api/v1/roles")).andExpect(status().isServiceUnavailable())
                 .andExpect(content().string(not(containsString("db-host"))));
 
@@ -103,14 +104,14 @@ class ApiExceptionHandlerTest {
 
     @Test
     void connectionLostDuringARequestIsServiceUnavailable() throws Exception {
-        when(roleService.list()).thenThrow(new JpaSystemException(
+        when(roleService.list(any(), any())).thenThrow(new JpaSystemException(
                 new TransactionException("Unable to rollback", new SQLException("Connection is closed"))));
         mvc.perform(get("/api/v1/roles")).andExpect(status().isServiceUnavailable());
     }
 
     @Test
     void deadlockAsksToTryAgain() throws Exception {
-        when(roleService.list()).thenThrow(new CannotAcquireLockException("internal-detail"));
+        when(roleService.list(any(), any())).thenThrow(new CannotAcquireLockException("internal-detail"));
         mvc.perform(get("/api/v1/roles")).andExpect(status().isConflict())
                 .andExpect(content().string(not(containsString("internal-detail"))));
     }
@@ -126,7 +127,7 @@ class ApiExceptionHandlerTest {
 
     @Test
     void databaseConstraintIsConflictWithoutSqlDetails() throws Exception {
-        when(roleService.list()).thenThrow(new DataIntegrityViolationException("uk_roles_name"));
+        when(roleService.list(any(), any())).thenThrow(new DataIntegrityViolationException("uk_roles_name"));
         mvc.perform(get("/api/v1/roles"))
                 .andExpect(status().isConflict())
                 .andExpect(content().string(not(containsString("uk_roles_name"))));
@@ -161,7 +162,7 @@ class ApiExceptionHandlerTest {
     @Test
     void successAndErrorHaveTheSameFields() throws Exception {
         String[] fields = {"success", "message", "data", "errors", "requestId", "timestamp"};
-        when(roleService.list()).thenReturn(List.of());
+        when(roleService.list(any(), any())).thenReturn(new PageResponse<>(List.of(), 0, 20, 0, 0));
         mvc.perform(get("/api/v1/roles"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))

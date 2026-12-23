@@ -245,7 +245,7 @@ class ProjectApiTest {
         // adding again changes nothing
         send(post(url(own) + "/members"), addBody(member)).andExpect(jsonPath("$.data", hasSize(1)));
         mvc.perform(delete(url(own) + "/members/" + member.getId())).andExpect(status().isOk());
-        mvc.perform(get(url(own) + "/members")).andExpect(jsonPath("$.data", hasSize(0)));
+        mvc.perform(get(url(own) + "/members")).andExpect(jsonPath("$.data.items", hasSize(0)));
         mvc.perform(delete(url(own) + "/members/" + member.getId())).andExpect(status().isNotFound());
     }
 

@@ -1,5 +1,6 @@
 package com.example.project_management_backend.feature.project.service.impl;
 
+import com.example.project_management_backend.common.dto.ListQuery;
 import com.example.project_management_backend.common.dto.PageResponse;
 import com.example.project_management_backend.common.exception.BadRequestException;
 import com.example.project_management_backend.common.exception.ConflictException;
@@ -7,10 +8,13 @@ import com.example.project_management_backend.common.exception.NotFoundException
 import com.example.project_management_backend.common.security.Actor;
 import com.example.project_management_backend.common.security.CurrentActorProvider;
 import com.example.project_management_backend.common.security.PermissionCode;
-import com.example.project_management_backend.common.util.SearchText;
+import com.example.project_management_backend.common.util.SortFields;
 import com.example.project_management_backend.feature.activity.dto.Change;
 import com.example.project_management_backend.feature.activity.enums.ActivityType;
 import com.example.project_management_backend.feature.activity.service.ActivityService;
+import com.example.project_management_backend.feature.live.dto.LiveEvent;
+import com.example.project_management_backend.feature.live.enums.LiveResource;
+import com.example.project_management_backend.feature.live.service.LiveEventPublisher;
 import com.example.project_management_backend.feature.project.dto.ProjectMemberResponse;
 import com.example.project_management_backend.feature.project.dto.ProjectRequest;
 import com.example.project_management_backend.feature.project.dto.ProjectResponse;
@@ -30,8 +34,6 @@ import java.util.List;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -45,6 +47,14 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class ProjectServiceImpl implements ProjectService {
 
+    private static final SortFields SORT = new SortFields("createdAt,desc", "p.id")
+            .text("name", "p.name").constant("status", "p.status", ProjectStatus.values()).text("owner", "o.fullName")
+            .optional("startDate", "p.startDate").optional("endDate", "p.endDate")
+            .value("createdAt", "p.createdAt").value("updatedAt", "p.updatedAt");
+    private static final SortFields MEMBER_SORT = new SortFields("fullName", "m.id")
+            .text("fullName", "u.fullName").text("username", "u.username").value("role", "u.role.level")
+            .value("addedAt", "m.addedAt");
+
     private final ProjectRepository projectRepository;
     private final ProjectMemberRepository memberRepository;
     private final UserRepository userRepository;
@@ -52,6 +62,7 @@ public class ProjectServiceImpl implements ProjectService {
     private final ProjectAccess projectAccess;
     private final ActivityService activityService;
     private final CurrentActorProvider currentActorProvider;
+    private final LiveEventPublisher livePublisher;
 
     @Override
     public ProjectResponse create(ProjectRequest request) {
@@ -69,12 +80,11 @@ public class ProjectServiceImpl implements ProjectService {
     @Transactional(readOnly = true)
     @Override
     public PageResponse<ProjectResponse> list(
-            String search, ProjectStatus status, Long ownerId, boolean archived, int page, int size) {
+            ProjectStatus status, Long ownerId, boolean archived, ListQuery query) {
         Actor actor = actorWith(PermissionCode.PROJECT_VIEW);
-        PageRequest pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt", "id"));
         return PageResponse.from(projectRepository
                 .search(ProjectAccess.canAccessAll(actor), actor.userId(), archived, status, ownerId,
-                        SearchText.toLikePattern(search), pageable)
+                        query.pattern(), query.pageable(SORT))
                 .map(ProjectResponse::from));
     }
 
@@ -107,6 +117,10 @@ public class ProjectServiceImpl implements ProjectService {
         if (!changes.isEmpty()) {
             activityService.record(actor, project, ActivityType.PROJECT_UPDATED, changes);
         }
+        if (!sameOwner) {
+            // Whoever lost the project is no longer among those who can open it
+            livePublisher.publish(LiveEvent.of(LiveResource.PROJECT, id).toUsers(oldOwner.getId()));
+        }
         if (!sameOwner && !memberRepository.existsByProjectIdAndUserId(id, oldOwner.getId())) {
             unassignOpenTasks(id, oldOwner, actor);
         }
@@ -129,9 +143,10 @@ public class ProjectServiceImpl implements ProjectService {
 
     @Transactional(readOnly = true)
     @Override
-    public List<ProjectMemberResponse> members(Long id) {
+    public PageResponse<ProjectMemberResponse> members(Long id, ListQuery query) {
         projectAccess.findVisible(id, actorWith(PermissionCode.PROJECT_VIEW));
-        return listMembers(id);
+        return PageResponse.from(memberRepository.search(id, query.pattern(), query.pageable(MEMBER_SORT))
+                .map(ProjectMemberResponse::from));
     }
 
     @Override
@@ -162,6 +177,7 @@ public class ProjectServiceImpl implements ProjectService {
         memberRepository.flush();
         activityService.record(actor, project, ActivityType.MEMBER_REMOVED,
                 List.of(new Change("member", member.getUser().getFullName(), null)));
+        livePublisher.publish(LiveEvent.of(LiveResource.PROJECT, id).toUsers(userId));
         if (!project.isOwnedBy(userId)) {
             unassignOpenTasks(id, member.getUser(), actor);
         }
