@@ -1,9 +1,13 @@
 package com.example.project_management_backend.feature.task.repository;
 
+import com.example.project_management_backend.feature.task.dto.AssigneeCount;
+import com.example.project_management_backend.feature.task.dto.TaskStatusCount;
 import com.example.project_management_backend.feature.task.entity.Task;
 import com.example.project_management_backend.feature.task.enums.TaskPriority;
 import com.example.project_management_backend.feature.task.enums.TaskStatus;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -14,6 +18,15 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface TaskRepository extends JpaRepository<Task, Long> {
+
+    /** Open tasks before today are overdue; from today up to and including :soon they are due soon. */
+    String COUNTS = "select new com.example.project_management_backend.feature.task.dto.TaskStatusCount("
+            + "t.status, count(t), "
+            + "sum(case when t.status <> com.example.project_management_backend.feature.task.enums.TaskStatus.DONE "
+            + "and t.dueDate < :today then 1 else 0 end), "
+            + "sum(case when t.status <> com.example.project_management_backend.feature.task.enums.TaskStatus.DONE "
+            + "and t.dueDate between :today and :soon then 1 else 0 end)) "
+            + "from Task t ";
 
     @EntityGraph(attributePaths = {"project", "assignee", "createdBy"})
     @Query("select t from Task t where t.id = :id")
@@ -47,4 +60,31 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
             + "and t.assignee.id = :userId "
             + "and t.status <> com.example.project_management_backend.feature.task.enums.TaskStatus.DONE")
     int unassignOpenTasks(@Param("projectId") Long projectId, @Param("userId") Long userId, @Param("now") Instant now);
+
+    /**
+     * Counts tasks of active projects the user can open.
+     *
+     * @param assigneeId null for the tasks of everybody
+     */
+    @Query(COUNTS + "where t.project.archived = false "
+            + "and (:viewAll = true or t.project.owner.id = :userId "
+            + "or exists (select m.id from ProjectMember m where m.project = t.project and m.user.id = :userId)) "
+            + "and (:assigneeId is null or t.assignee.id = :assigneeId) "
+            + "group by t.status")
+    List<TaskStatusCount> countVisible(@Param("viewAll") boolean viewAll, @Param("userId") Long userId,
+            @Param("assigneeId") Long assigneeId, @Param("today") LocalDate today, @Param("soon") LocalDate soon);
+
+    @Query(COUNTS + "where t.project.id = :projectId group by t.status")
+    List<TaskStatusCount> countInProject(@Param("projectId") Long projectId,
+            @Param("today") LocalDate today, @Param("soon") LocalDate soon);
+
+    @Query("select new com.example.project_management_backend.feature.task.dto.AssigneeCount("
+            + "u.id, u.fullName, u.username, count(t), "
+            + "sum(case when t.status <> com.example.project_management_backend.feature.task.enums.TaskStatus.DONE "
+            + "then 1 else 0 end), "
+            + "sum(case when t.status <> com.example.project_management_backend.feature.task.enums.TaskStatus.DONE "
+            + "and t.dueDate < :today then 1 else 0 end)) "
+            + "from Task t left join t.assignee u where t.project.id = :projectId "
+            + "group by u.id, u.fullName, u.username")
+    List<AssigneeCount> countByAssignee(@Param("projectId") Long projectId, @Param("today") LocalDate today);
 }

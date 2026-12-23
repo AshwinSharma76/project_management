@@ -130,7 +130,7 @@ public class TaskServiceImpl implements TaskService {
     private User findAssignee(Long userId, Project project) {
         User user = userRepository.findWithRoleById(userId)
                 .orElseThrow(() -> new NotFoundException("User " + userId + " was not found"));
-        if (!project.isOwnedBy(userId) && !memberRepository.existsByProjectIdAndUserId(project.getId(), userId)) {
+        if (!project.isOwnedBy(userId) && memberRepository.findAndLock(project.getId(), userId).isEmpty()) {
             throw new ConflictException("User " + userId + " is not in the team of this project");
         }
         if (!user.canSignIn()) {

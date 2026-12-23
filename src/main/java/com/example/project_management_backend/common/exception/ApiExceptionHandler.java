@@ -2,6 +2,7 @@ package com.example.project_management_backend.common.exception;
 
 import com.example.project_management_backend.common.dto.ApiResponse;
 import com.example.project_management_backend.common.filter.RequestLoggingFilter;
+import java.sql.SQLException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
@@ -57,6 +58,12 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     /** Two requests racing past the service checks end up here, stopped by a database constraint. */
     @ExceptionHandler(DataIntegrityViolationException.class)
     ResponseEntity<ApiResponse<Void>> constraint(DataIntegrityViolationException e) {
+        // SQLState class 22: the value itself cannot be stored, such as a NUL character or the year 99999999
+        if (e.getMostSpecificCause() instanceof SQLException sql && sql.getSQLState() != null
+                && sql.getSQLState().startsWith("22")) {
+            log.warn("400 value cannot be stored, sqlState={}", sql.getSQLState());
+            return respond(HttpStatus.BAD_REQUEST, "A value contains unsupported characters or is out of range");
+        }
         log.warn("409 database constraint violated", e);
         return respond(HttpStatus.CONFLICT, "Request conflicts with existing data");
     }

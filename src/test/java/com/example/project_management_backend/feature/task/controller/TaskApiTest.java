@@ -39,6 +39,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -65,6 +66,7 @@ class TaskApiTest {
     @Autowired ProjectMemberRepository members;
     @Autowired TaskRepository tasks;
     @Autowired TaskCommentRepository comments;
+    @Autowired JdbcTemplate jdbc;
     @MockitoBean CurrentActorProvider actorProvider;
 
     User admin;
@@ -346,5 +348,20 @@ class TaskApiTest {
         mvc.perform(get("/api/v1/tasks/-1/comments")).andExpect(status().isNotFound());
         mvc.perform(get("/api/v1/projects/-1/tasks")).andExpect(status().isNotFound());
         mvc.perform(get("/api/v1/tasks/abc")).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void editDoesNotUndoASimultaneousStatusChange() throws Exception {
+        // Changed behind the back of the loaded task, as another request would do
+        jdbc.update("update tasks set status = 'DONE' where id = ?", task.getId());
+        send(put(url(task)), Map.of("title", "Zq Edited")).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("select status from tasks where id = ?", String.class, task.getId()))
+                .isEqualTo("DONE");
+    }
+
+    @Test
+    void valueTheDatabaseCannotStoreIsABadRequest() throws Exception {
+        send(post(projectTasks()), Map.of("title", "a\0b")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("A value contains unsupported characters or is out of range"));
     }
 }

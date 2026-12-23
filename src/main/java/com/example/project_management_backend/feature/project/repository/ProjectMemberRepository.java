@@ -1,10 +1,14 @@
 package com.example.project_management_backend.feature.project.repository;
 
 import com.example.project_management_backend.feature.project.entity.ProjectMember;
+import jakarta.persistence.LockModeType;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface ProjectMemberRepository extends JpaRepository<ProjectMember, Long> {
 
@@ -15,4 +19,9 @@ public interface ProjectMemberRepository extends JpaRepository<ProjectMember, Lo
 
     @EntityGraph(attributePaths = {"user", "user.role"})
     List<ProjectMember> findByProjectIdOrderByUserFullNameAscIdAsc(Long projectId);
+
+    /** Keeps the member in the team until the caller's transaction ends; a removal waits for it. */
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("select m from ProjectMember m where m.project.id = :projectId and m.user.id = :userId")
+    Optional<ProjectMember> findAndLock(@Param("projectId") Long projectId, @Param("userId") Long userId);
 }
