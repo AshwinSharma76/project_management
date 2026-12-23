@@ -59,9 +59,11 @@ public class ActivityServiceImpl implements ActivityService {
                 new Activity(project, task, userRepository.getReferenceById(actor.userId()), type, changes));
         LiveResource resource = switch (type) {
             case PROJECT_CREATED, PROJECT_UPDATED, PROJECT_ARCHIVED, PROJECT_RESTORED -> LiveResource.PROJECT;
-            case MEMBER_ADDED, MEMBER_REMOVED -> LiveResource.PROJECT_MEMBER;
+            case MEMBER_ADDED, MEMBER_ROLE_CHANGED, MEMBER_REMOVED -> LiveResource.PROJECT_MEMBER;
             case TASK_CREATED, TASK_UPDATED, TASK_STATUS_CHANGED -> LiveResource.TASK;
-            case COMMENT_ADDED -> LiveResource.COMMENT;
+            case MILESTONE_CREATED, MILESTONE_UPDATED, MILESTONE_COMPLETED, MILESTONE_REOPENED, MILESTONE_DELETED ->
+                    LiveResource.MILESTONE;
+            case COMMENT_ADDED, COMMENT_DELETED -> LiveResource.COMMENT;
         };
         livePublisher.publish(LiveEvent.of(resource, task == null ? project.getId() : task.getId())
                 .toProject(project.getId()));

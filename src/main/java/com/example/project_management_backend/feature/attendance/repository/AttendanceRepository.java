@@ -1,6 +1,7 @@
 package com.example.project_management_backend.feature.attendance.repository;
 
 import com.example.project_management_backend.feature.attendance.entity.Attendance;
+import com.example.project_management_backend.feature.attendance.enums.WorkMode;
 import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -28,6 +29,12 @@ public interface AttendanceRepository extends JpaRepository<Attendance, Long> {
     @Query("select a from Attendance a where a.id = :id")
     Optional<Attendance> findAndLock(@Param("id") Long id);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select a from Attendance a where a.user.id = :userId and a.workDate = :date")
+    Optional<Attendance> findAndLockDay(@Param("userId") Long userId, @Param("date") LocalDate date);
+
+    List<Attendance> findByWorkDate(LocalDate workDate);
+
     @EntityGraph(attributePaths = {"user", "correctedBy"})
     List<Attendance> findByUserIdAndWorkDateBetweenOrderByWorkDateAsc(Long userId, LocalDate from, LocalDate to);
 
@@ -35,7 +42,10 @@ public interface AttendanceRepository extends JpaRepository<Attendance, Long> {
     @EntityGraph(attributePaths = {"user", "correctedBy"})
     @Query("select a from Attendance a join a.user u where u.role.level > :level "
             + "and a.workDate between :from and :to and (:userId is null or u.id = :userId) "
+            + "and (:mode is null or a.workMode = :mode) and (:late is null or (:late = true and a.lateMinutes > 0) "
+            + "or (:late = false and a.lateMinutes = 0)) "
             + "and (lower(u.fullName) like :pattern escape '!' or lower(u.username) like :pattern escape '!')")
     Page<Attendance> search(@Param("level") int level, @Param("from") LocalDate from, @Param("to") LocalDate to,
-            @Param("userId") Long userId, @Param("pattern") String pattern, Pageable pageable);
+            @Param("userId") Long userId, @Param("mode") WorkMode mode, @Param("late") Boolean late,
+            @Param("pattern") String pattern, Pageable pageable);
 }

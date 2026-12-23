@@ -14,14 +14,16 @@ import org.springframework.data.repository.query.Param;
 
 public interface NotificationRepository extends JpaRepository<Notification, Long> {
 
-    /** Leaves out projects the user can no longer open. Leave notifications have no task. */
-    String MINE = "from Notification n left join n.task t left join t.project p where n.user.id = :userId "
+    /** Leaves out projects the user can no longer open. Leave and corrections have no task, reminders no actor. */
+    String MINE = "from Notification n left join n.task t left join t.project p left join n.actor x "
+            + "where n.user.id = :userId "
             + "and (t.id is null or :viewAll = true or p.owner.id = :userId "
             + "or exists (select m.id from ProjectMember m where m.project = p and m.user.id = :userId)) ";
 
-    @EntityGraph(attributePaths = {"actor", "task", "task.project", "leaveRequest", "leaveRequest.leaveType"})
+    @EntityGraph(attributePaths = {"actor", "task", "task.project", "leaveRequest", "leaveRequest.leaveType",
+            "attendanceCorrection"})
     @Query("select n " + MINE + "and (:unreadOnly = false or n.readAt is null) and (:type is null or n.type = :type) "
-            + "and (lower(n.actor.fullName) like :pattern escape '!' or lower(t.title) like :pattern escape '!' "
+            + "and (lower(x.fullName) like :pattern escape '!' or lower(t.title) like :pattern escape '!' "
             + "or lower(p.name) like :pattern escape '!')")
     Page<Notification> findMine(@Param("userId") Long userId, @Param("viewAll") boolean viewAll,
             @Param("unreadOnly") boolean unreadOnly, @Param("type") NotificationType type,
@@ -42,7 +44,8 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
 
     /** Team members who are assigned to the task or have commented on it. */
     @Query("select m.user.id from ProjectMember m where m.project.id = :projectId and (m.user.id = :assigneeId "
-            + "or exists (select c.id from TaskComment c where c.task.id = :taskId and c.author = m.user))")
+            + "or exists (select c.id from TaskComment c where c.task.id = :taskId and c.author = m.user "
+            + "and c.deletedAt is null))")
     List<Long> findInvolvedMembers(@Param("projectId") Long projectId, @Param("taskId") Long taskId,
             @Param("assigneeId") Long assigneeId);
 }

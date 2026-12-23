@@ -1,6 +1,7 @@
 package com.example.project_management_backend.feature.attendance.dto;
 
 import com.example.project_management_backend.feature.attendance.enums.DayStatus;
+import com.example.project_management_backend.feature.attendance.enums.WorkMode;
 import com.example.project_management_backend.feature.leave.enums.HalfDay;
 import com.example.project_management_backend.feature.user.dto.UserSummary;
 import java.time.Instant;
@@ -15,9 +16,10 @@ public record AttendanceCalendarResponse(String month, UserSummary user, Map<Day
      * @param status null when it is not decided yet: today before the check-in, the future, and days before joining
      * @param holiday name of the holiday
      * @param leave approved leave on this day
+     * @param workMode null without a check-in
      */
     public record Day(LocalDate date, DayStatus status, String holiday, List<DayLeave> leave, Instant checkInAt,
-            Instant checkOutAt) {
+            Instant checkOutAt, WorkMode workMode, int lateMinutes, int overtimeMinutes) {
     }
 
     /** @param halfDay null for the whole day */

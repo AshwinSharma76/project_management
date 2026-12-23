@@ -5,8 +5,10 @@ import com.example.project_management_backend.common.dto.ListQuery;
 import com.example.project_management_backend.common.dto.PageResponse;
 import com.example.project_management_backend.feature.attendance.dto.AttendanceCalendarResponse;
 import com.example.project_management_backend.feature.attendance.dto.AttendanceResponse;
+import com.example.project_management_backend.feature.attendance.dto.CheckInRequest;
 import com.example.project_management_backend.feature.attendance.dto.CorrectAttendanceRequest;
 import com.example.project_management_backend.feature.attendance.dto.MonthResponse;
+import com.example.project_management_backend.feature.attendance.enums.WorkMode;
 import com.example.project_management_backend.feature.attendance.service.AttendanceService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -38,11 +40,14 @@ public class AttendanceController {
 
     private final AttendanceService attendanceService;
 
-    @Operation(summary = "Start your working day. Once per day, with the time of the server.")
+    @Operation(summary = "Start your working day. Once per day, with the time of the server. "
+            + "The body with workMode OFFICE or HOME is optional.")
     @PostMapping("/check-in")
     @ResponseStatus(HttpStatus.CREATED)
-    public ApiResponse<AttendanceResponse> checkIn() {
-        return ApiResponse.success("Checked in", attendanceService.checkIn());
+    public ApiResponse<AttendanceResponse> checkIn(
+            @Valid @RequestBody(required = false) CheckInRequest request) {
+        return ApiResponse.success("Checked in", attendanceService.checkIn(
+                request == null || request.workMode() == null ? WorkMode.OFFICE : request.workMode()));
     }
 
     @Operation(summary = "End your working day, up to 16 hours after the check-in")
@@ -76,7 +81,8 @@ public class AttendanceController {
     }
 
     @Operation(summary = "Attendance of users below your level, newest day first. Without dates: today. "
-            + "Search looks in full name and username. Sort: date, user, checkInAt, checkOutAt.")
+            + "Search looks in full name and username. Sort: date, user, checkInAt, checkOutAt, "
+            + "lateMinutes, overtimeMinutes.")
     @GetMapping
     public ApiResponse<PageResponse<AttendanceResponse>> list(
             @RequestParam(name = "from", required = false)
@@ -84,12 +90,14 @@ public class AttendanceController {
             @RequestParam(name = "to", required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(name = "userId", required = false) Long userId,
+            @RequestParam(name = "workMode", required = false) WorkMode workMode,
+            @RequestParam(name = "late", required = false) Boolean late,
             @RequestParam(name = "search", required = false) String search,
             @RequestParam(name = "sort", required = false) String sort,
             @RequestParam(name = "page", defaultValue = "0") @Min(0) @Max(PageResponse.MAX_PAGE) int page,
             @RequestParam(name = "size", defaultValue = "20") @Min(1) @Max(100) int size) {
         return ApiResponse.success("Attendance fetched",
-                attendanceService.list(from, to, userId, new ListQuery(search, sort, page, size)));
+                attendanceService.list(from, to, userId, workMode, late, new ListQuery(search, sort, page, size)));
     }
 
     @Operation(summary = "Correct the times of a day, for example after a forgotten check-out")

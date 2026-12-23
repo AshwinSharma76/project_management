@@ -1,7 +1,9 @@
 package com.example.project_management_backend.feature.project.repository;
 
 import com.example.project_management_backend.feature.project.entity.ProjectMember;
+import com.example.project_management_backend.feature.project.enums.ProjectRole;
 import jakarta.persistence.LockModeType;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
@@ -15,6 +17,16 @@ import org.springframework.data.repository.query.Param;
 public interface ProjectMemberRepository extends JpaRepository<ProjectMember, Long> {
 
     boolean existsByProjectIdAndUserId(Long projectId, Long userId);
+
+    @Query("select m.memberRole from ProjectMember m where m.project.id = :projectId and m.user.id = :userId")
+    Optional<ProjectRole> findRole(@Param("projectId") Long projectId, @Param("userId") Long userId);
+
+    List<ProjectMember> findByUserIdAndProjectIdIn(Long userId, Collection<Long> projectIds);
+
+    /** Waits for tasks that are just being assigned to the member. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select m from ProjectMember m where m.project.id = :projectId and m.user.id = :userId")
+    Optional<ProjectMember> findForChange(@Param("projectId") Long projectId, @Param("userId") Long userId);
 
     @EntityGraph(attributePaths = {"user", "user.role"})
     Optional<ProjectMember> findByProjectIdAndUserId(Long projectId, Long userId);

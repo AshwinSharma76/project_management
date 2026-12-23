@@ -1,5 +1,6 @@
 package com.example.project_management_backend.feature.task.entity;
 
+import com.example.project_management_backend.feature.project.entity.Milestone;
 import com.example.project_management_backend.feature.project.entity.Project;
 import com.example.project_management_backend.feature.task.enums.TaskPriority;
 import com.example.project_management_backend.feature.task.enums.TaskStatus;
@@ -63,6 +64,11 @@ public class Task {
 
     private LocalDate dueDate;
 
+    /** Of the same project. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "milestone_id")
+    private Milestone milestone;
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -84,6 +90,10 @@ public class Task {
         this.priority = priority;
         this.assignee = assignee;
         this.dueDate = dueDate;
+    }
+
+    public void setMilestone(Milestone milestone) {
+        this.milestone = milestone;
     }
 
     public void unassign() {

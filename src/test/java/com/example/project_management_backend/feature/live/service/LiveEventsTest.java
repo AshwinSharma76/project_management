@@ -61,7 +61,7 @@ class LiveEventsTest {
         users.saveAndFlush(user);
         when(actorProvider.current()).thenReturn(new Actor(from.getId(), 1, Set.of("USER_UPDATE")));
 
-        userService.changeEmployment(user.getId(), new EmploymentRequest(department.getId(), to.getId(), null));
+        userService.changeEmployment(user.getId(), new EmploymentRequest(department.getId(), to.getId(), null, null));
 
         ArgumentCaptor<LiveEvent> events = ArgumentCaptor.forClass(LiveEvent.class);
         verify(publisher, atLeast(1)).publish(events.capture());

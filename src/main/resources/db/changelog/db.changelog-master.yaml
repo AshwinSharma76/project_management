@@ -21,3 +21,11 @@ databaseChangeLog:
       file: db/changelog/changes/010-login-failures.sql
   - include:
       file: db/changelog/changes/011-departments-leave.sql
+  - include:
+      file: db/changelog/changes/012-project-roles-milestones.sql
+  - include:
+      file: db/changelog/changes/013-comment-threads.sql
+  - include:
+      file: db/changelog/changes/014-shifts-corrections.sql
+  - include:
+      file: db/changelog/changes/015-notification-channels.sql

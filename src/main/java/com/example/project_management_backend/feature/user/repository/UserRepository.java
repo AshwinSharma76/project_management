@@ -34,7 +34,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
     boolean isLoginTaken(@Param("login") String login, @Param("exceptId") long exceptId);
 
     /** @param pattern lower-case LIKE pattern with ! as escape character */
-    @EntityGraph(attributePaths = {"role", "department", "manager"})
+    @EntityGraph(attributePaths = {"role", "department", "manager", "shift"})
     @Query("select u from User u join u.role r left join u.department d left join u.manager m where r.level > :level "
             + "and (:roleId is null or r.id = :roleId) "
             + "and (:departmentId is null or d.id = :departmentId) "
@@ -53,10 +53,13 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Query("select count(u) > 0 from User u where u.active = true and u.role.active = true and u.role.level < :level")
     boolean existsActiveAbove(@Param("level") int level);
 
-    /** Active users above this level who may decide on every leave. */
+    boolean existsByShiftId(Long shiftId);
+
+    /** Active users above this level who have both permissions. */
     @Query("select u from User u where u.active = true and u.role.active = true and u.role.level < :level "
-            + "and exists (select 1 from Role r join r.permissions p where r = u.role and p.code = 'LEAVE_APPROVE') "
+            + "and exists (select 1 from Role r join r.permissions p where r = u.role and p.code = :first) "
             + "and exists (select 1 from Role r join r.permissions p where r = u.role "
-            + "and p.code = 'LEAVE_POLICY_MANAGE')")
-    List<User> findLeaveAdminsAbove(@Param("level") int level);
+            + "and p.code = :second)")
+    List<User> findAboveWithPermissions(@Param("level") int level, @Param("first") String first,
+            @Param("second") String second);
 }

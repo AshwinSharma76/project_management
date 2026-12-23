@@ -16,10 +16,11 @@ public record CreateUserRequest(
         @NotNull Long roleId,
         Long departmentId,
         Long managerId,
-        LocalDate joiningDate) {
+        LocalDate joiningDate,
+        Long shiftId) {
 
     public EmploymentRequest employment() {
-        return new EmploymentRequest(departmentId, managerId, joiningDate);
+        return new EmploymentRequest(departmentId, managerId, joiningDate, shiftId);
     }
 
     public CreateUserRequest {

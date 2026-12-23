@@ -15,25 +15,37 @@ import com.example.project_management_backend.feature.activity.service.ActivityS
 import com.example.project_management_backend.feature.live.dto.LiveEvent;
 import com.example.project_management_backend.feature.live.enums.LiveResource;
 import com.example.project_management_backend.feature.live.service.LiveEventPublisher;
+import com.example.project_management_backend.feature.project.dto.CopyProjectRequest;
+import com.example.project_management_backend.feature.project.dto.CopyProjectResponse;
 import com.example.project_management_backend.feature.project.dto.ProjectMemberResponse;
 import com.example.project_management_backend.feature.project.dto.ProjectRequest;
 import com.example.project_management_backend.feature.project.dto.ProjectResponse;
+import com.example.project_management_backend.feature.project.entity.Milestone;
 import com.example.project_management_backend.feature.project.entity.Project;
 import com.example.project_management_backend.feature.project.entity.ProjectMember;
+import com.example.project_management_backend.feature.project.enums.ProjectRole;
 import com.example.project_management_backend.feature.project.enums.ProjectStatus;
+import com.example.project_management_backend.feature.project.repository.MilestoneRepository;
 import com.example.project_management_backend.feature.project.repository.ProjectMemberRepository;
 import com.example.project_management_backend.feature.project.repository.ProjectRepository;
 import com.example.project_management_backend.feature.project.service.ProjectAccess;
 import com.example.project_management_backend.feature.project.service.ProjectService;
 import com.example.project_management_backend.feature.task.entity.Task;
 import com.example.project_management_backend.feature.task.repository.TaskRepository;
+import com.example.project_management_backend.feature.user.dto.UserSummary;
 import com.example.project_management_backend.feature.user.entity.User;
 import com.example.project_management_backend.feature.user.repository.UserRepository;
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -47,18 +59,20 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class ProjectServiceImpl implements ProjectService {
 
+    private static final int MAX_COPIED_TASKS = 500;
     private static final SortFields SORT = new SortFields("createdAt,desc", "p.id")
             .text("name", "p.name").constant("status", "p.status", ProjectStatus.values()).text("owner", "o.fullName")
             .optional("startDate", "p.startDate").optional("endDate", "p.endDate")
             .value("createdAt", "p.createdAt").value("updatedAt", "p.updatedAt");
     private static final SortFields MEMBER_SORT = new SortFields("fullName", "m.id")
             .text("fullName", "u.fullName").text("username", "u.username").value("role", "u.role.level")
-            .value("addedAt", "m.addedAt");
+            .constant("projectRole", "m.memberRole", ProjectRole.values()).value("addedAt", "m.addedAt");
 
     private final ProjectRepository projectRepository;
     private final ProjectMemberRepository memberRepository;
     private final UserRepository userRepository;
     private final TaskRepository taskRepository;
+    private final MilestoneRepository milestoneRepository;
     private final ProjectAccess projectAccess;
     private final ActivityService activityService;
     private final CurrentActorProvider currentActorProvider;
@@ -74,7 +88,7 @@ public class ProjectServiceImpl implements ProjectService {
                 request.startDate(), request.endDate(), status));
         activityService.record(actor, project, ActivityType.PROJECT_CREATED, List.of());
         log.info("Project created: id={}, ownerId={}, byUserId={}", project.getId(), owner.getId(), actor.userId());
-        return ProjectResponse.from(project);
+        return response(project, actor);
     }
 
     @Transactional(readOnly = true)
@@ -82,16 +96,20 @@ public class ProjectServiceImpl implements ProjectService {
     public PageResponse<ProjectResponse> list(
             ProjectStatus status, Long ownerId, boolean archived, ListQuery query) {
         Actor actor = actorWith(PermissionCode.PROJECT_VIEW);
-        return PageResponse.from(projectRepository
-                .search(ProjectAccess.canAccessAll(actor), actor.userId(), archived, status, ownerId,
-                        query.pattern(), query.pageable(SORT))
-                .map(ProjectResponse::from));
+        Page<Project> page = projectRepository.search(ProjectAccess.canAccessAll(actor), actor.userId(), archived,
+                status, ownerId, query.pattern(), query.pageable(SORT));
+        Map<Long, ProjectRole> roles = page.isEmpty() ? Map.of() : memberRepository
+                .findByUserIdAndProjectIdIn(actor.userId(), page.map(Project::getId).getContent()).stream()
+                .collect(Collectors.toMap(m -> m.getProject().getId(), ProjectMember::getMemberRole));
+        return PageResponse.from(page.map(p -> ProjectResponse.from(p,
+                p.isOwnedBy(actor.userId()) ? ProjectRole.OWNER : roles.get(p.getId()))));
     }
 
     @Transactional(readOnly = true)
     @Override
     public ProjectResponse get(Long id) {
-        return ProjectResponse.from(projectAccess.findVisible(id, actorWith(PermissionCode.PROJECT_VIEW)));
+        Actor actor = actorWith(PermissionCode.PROJECT_VIEW);
+        return response(projectAccess.findVisible(id, actor), actor);
     }
 
     @Override
@@ -121,10 +139,10 @@ public class ProjectServiceImpl implements ProjectService {
             // Whoever lost the project is no longer among those who can open it
             livePublisher.publish(LiveEvent.of(LiveResource.PROJECT, id).toUsers(oldOwner.getId()));
         }
-        if (!sameOwner && !memberRepository.existsByProjectIdAndUserId(id, oldOwner.getId())) {
+        if (!sameOwner && !worksOn(project, oldOwner)) {
             unassignOpenTasks(id, oldOwner, actor);
         }
-        return ProjectResponse.from(project);
+        return response(project, actor);
     }
 
     @Override
@@ -138,7 +156,7 @@ public class ProjectServiceImpl implements ProjectService {
         project.setArchived(archived);
         projectRepository.saveAndFlush(project);
         log.info("Project archive changed: id={}, archived={}, byUserId={}", id, archived, actor.userId());
-        return ProjectResponse.from(project);
+        return response(project, actor);
     }
 
     @Transactional(readOnly = true)
@@ -150,19 +168,22 @@ public class ProjectServiceImpl implements ProjectService {
     }
 
     @Override
-    public List<ProjectMemberResponse> addMembers(Long id, Set<Long> userIds) {
+    public List<ProjectMemberResponse> addMembers(Long id, Set<Long> userIds, ProjectRole role) {
+        requireTeamRole(role);
         Actor actor = actorWith(PermissionCode.PROJECT_MEMBER_MANAGE);
         Project project = projectAccess.findEditable(id, actor);
         for (Long userId : userIds) {
             User user = findAssignableUser(userId, actor);
             if (!memberRepository.existsByProjectIdAndUserId(id, userId)) {
-                memberRepository.save(new ProjectMember(project, user));
+                memberRepository.save(new ProjectMember(project, user, role));
                 activityService.record(actor, project, ActivityType.MEMBER_ADDED,
-                        List.of(new Change("member", null, user.getFullName())));
+                        List.of(new Change("member", null, user.getFullName()),
+                                new Change("projectRole", null, role.name())));
             }
         }
         memberRepository.flush();
-        log.info("Project members added: projectId={}, userIds={}, byUserId={}", id, userIds, actor.userId());
+        log.info("Project members added: projectId={}, userIds={}, role={}, byUserId={}",
+                id, userIds, role, actor.userId());
         return listMembers(id);
     }
 
@@ -170,8 +191,7 @@ public class ProjectServiceImpl implements ProjectService {
     public void removeMember(Long id, Long userId) {
         Actor actor = actorWith(PermissionCode.PROJECT_MEMBER_MANAGE);
         Project project = projectAccess.findEditable(id, actor);
-        ProjectMember member = memberRepository.findByProjectIdAndUserId(id, userId)
-                .orElseThrow(() -> new NotFoundException("User " + userId + " is not in the team of project " + id));
+        ProjectMember member = findMember(id, userId);
         requireSelfOrBelow(member.getUser(), actor);
         memberRepository.delete(member);
         memberRepository.flush();
@@ -182,6 +202,113 @@ public class ProjectServiceImpl implements ProjectService {
             unassignOpenTasks(id, member.getUser(), actor);
         }
         log.info("Project member removed: projectId={}, userId={}, byUserId={}", id, userId, actor.userId());
+    }
+
+    @Override
+    public ProjectMemberResponse changeMemberRole(Long id, Long userId, ProjectRole role) {
+        requireTeamRole(role);
+        Actor actor = actorWith(PermissionCode.PROJECT_MEMBER_MANAGE);
+        Project project = projectAccess.findEditable(id, actor);
+        ProjectMember member = findMember(id, userId);
+        requireSelfOrBelow(member.getUser(), actor);
+        ProjectRole old = member.getMemberRole();
+        if (old != role) {
+            member.changeRole(role);
+            memberRepository.saveAndFlush(member);
+            activityService.record(actor, project, ActivityType.MEMBER_ROLE_CHANGED,
+                    List.of(new Change("member", null, member.getUser().getFullName()),
+                            new Change("projectRole", old.name(), role.name())));
+            if (!project.isOwnedBy(userId) && role == ProjectRole.VIEWER) {
+                unassignOpenTasks(id, member.getUser(), actor);
+            }
+        }
+        log.info("Project member role changed: projectId={}, userId={}, {}->{}, byUserId={}",
+                id, userId, old, role, actor.userId());
+        return ProjectMemberResponse.from(member);
+    }
+
+    @Override
+    public CopyProjectResponse copy(Long id, CopyProjectRequest request) {
+        Actor actor = actorWith(PermissionCode.PROJECT_CREATE);
+        actor.requirePermission(PermissionCode.PROJECT_VIEW);
+        if (request.includeTasks()) {
+            actor.requirePermission(PermissionCode.TASK_VIEW);
+        }
+        if (request.startDate() != null
+                && (request.startDate().getYear() < 2000 || request.startDate().getYear() > 2100)) {
+            throw new BadRequestException("The start date must be between 2000 and 2100");
+        }
+        Project source = projectAccess.findVisible(id, actor);
+        User owner = findAssignableUser(request.ownerId() == null ? actor.userId() : request.ownerId(), actor);
+        Long days = request.startDate() == null || source.getStartDate() == null ? null
+                : ChronoUnit.DAYS.between(source.getStartDate(), request.startDate());
+        Project copy = projectRepository.saveAndFlush(new Project(request.name(), source.getDescription(), owner,
+                request.startDate(), moved(source.getEndDate(), days), ProjectStatus.PLANNED));
+
+        Map<Long, Milestone> milestones = new LinkedHashMap<>();
+        for (Milestone m : milestoneRepository.findByProjectIdOrderByIdAsc(id)) {
+            milestones.put(m.getId(), new Milestone(copy, m.getName(), m.getDescription(),
+                    moved(m.getDueDate(), days)));
+        }
+        milestoneRepository.saveAll(milestones.values());
+
+        List<Task> tasks = !request.includeTasks() ? List.of() : taskRepository.findByProjectIdOrderByIdAsc(id);
+        if (tasks.size() > MAX_COPIED_TASKS) {
+            throw new ConflictException("Projects with more than " + MAX_COPIED_TASKS + " tasks cannot be copied");
+        }
+        User creator = userRepository.findById(actor.userId()).orElseThrow();
+        taskRepository.saveAll(tasks.stream().map(t -> {
+            Task task = new Task(copy, creator, t.getTitle(), t.getDescription(), t.getPriority(), null,
+                    moved(t.getDueDate(), days));
+            task.setMilestone(t.getMilestone() == null ? null : milestones.get(t.getMilestone().getId()));
+            return task;
+        }).toList());
+
+        int members = 0;
+        List<UserSummary> skipped = new ArrayList<>();
+        for (ProjectMember m : !request.includeMembers() ? List.<ProjectMember>of()
+                : memberRepository.findByProjectIdOrderByUserFullNameAscIdAsc(id)) {
+            User user = m.getUser();
+            if (user.canSignIn() && (user.getId().equals(actor.userId())
+                    || user.getRole().getLevel() > actor.level())) {
+                memberRepository.save(new ProjectMember(copy, user, m.getMemberRole()));
+                members++;
+            } else {
+                skipped.add(UserSummary.from(user));
+            }
+        }
+        memberRepository.flush();
+        activityService.record(actor, copy, ActivityType.PROJECT_CREATED,
+                List.of(new Change("copiedFrom", null, source.getName())));
+        log.info("Project copied: id={}, fromId={}, tasks={}, members={}, byUserId={}",
+                copy.getId(), id, tasks.size(), members, actor.userId());
+        return new CopyProjectResponse(response(copy, actor), milestones.size(), tasks.size(), members, skipped);
+    }
+
+    /** @param days null when there is nothing to count from */
+    private static LocalDate moved(LocalDate date, Long days) {
+        return date == null || days == null ? null : date.plusDays(days);
+    }
+
+    private ProjectResponse response(Project project, Actor actor) {
+        return ProjectResponse.from(project, projectAccess.roleOf(project, actor.userId()));
+    }
+
+    /** Whether tasks of this project can be assigned to the user. */
+    private boolean worksOn(Project project, User user) {
+        ProjectRole role = projectAccess.roleOf(project, user.getId());
+        return role != null && role != ProjectRole.VIEWER;
+    }
+
+    private ProjectMember findMember(Long id, Long userId) {
+        return memberRepository.findForChange(id, userId)
+                .orElseThrow(() -> new NotFoundException("User " + userId + " is not in the team of project " + id));
+    }
+
+    private static void requireTeamRole(ProjectRole role) {
+        if (role == ProjectRole.OWNER) {
+            throw new BadRequestException("The owner is set with ownerId of the project, not as a role in the team");
+        }
     }
 
     /** For somebody who left the project. Finished tasks keep their assignee as a record of who did the work. */

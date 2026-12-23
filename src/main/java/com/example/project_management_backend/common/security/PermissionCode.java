@@ -28,6 +28,7 @@ public final class PermissionCode {
 
     public static final String ATTENDANCE_VIEW = "ATTENDANCE_VIEW";
     public static final String ATTENDANCE_MANAGE = "ATTENDANCE_MANAGE";
+    public static final String ATTENDANCE_APPROVE = "ATTENDANCE_APPROVE";
 
     public static final String DEPARTMENT_MANAGE = "DEPARTMENT_MANAGE";
     public static final String LEAVE_APPROVE = "LEAVE_APPROVE";
