@@ -1,0 +1,141 @@
+package com.example.project_management_backend.feature.role.service.impl;
+
+import com.example.project_management_backend.common.exception.ConflictException;
+import com.example.project_management_backend.common.exception.NotFoundException;
+import com.example.project_management_backend.common.security.Actor;
+import com.example.project_management_backend.common.security.CurrentActorProvider;
+import com.example.project_management_backend.common.security.PermissionCode;
+import com.example.project_management_backend.feature.permission.dto.PermissionResponse;
+import com.example.project_management_backend.feature.permission.entity.Permission;
+import com.example.project_management_backend.feature.permission.repository.PermissionRepository;
+import com.example.project_management_backend.feature.role.dto.RoleRequest;
+import com.example.project_management_backend.feature.role.dto.RoleResponse;
+import com.example.project_management_backend.feature.role.entity.Role;
+import com.example.project_management_backend.feature.role.repository.RoleRepository;
+import com.example.project_management_backend.feature.role.service.RoleService;
+import com.example.project_management_backend.feature.user.repository.UserRepository;
+import java.util.List;
+import java.util.Set;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+@Transactional
+public class RoleServiceImpl implements RoleService {
+
+    private final RoleRepository roleRepository;
+    private final PermissionRepository permissionRepository;
+    private final UserRepository userRepository;
+    private final CurrentActorProvider currentActorProvider;
+
+    @Override
+    public RoleResponse create(RoleRequest request) {
+        Actor actor = actorWith(PermissionCode.ROLE_CREATE);
+        actor.requireAuthorityOver(request.level());
+        if (roleRepository.existsByNameIgnoreCase(request.name())) {
+            throw duplicateName(request.name());
+        }
+        Role role = new Role(request.name(), request.description(), request.level());
+        role = roleRepository.saveAndFlush(role);
+        log.info("Role created: id={}, level={}, byUserId={}", role.getId(), role.getLevel(), actor.userId());
+        return RoleResponse.from(role);
+    }
+
+    @Transactional(readOnly = true)
+    @Override
+    public List<RoleResponse> list() {
+        Actor actor = actorWith(PermissionCode.ROLE_VIEW);
+        return roleRepository.findByLevelGreaterThanOrderByLevelAscNameAsc(actor.level()).stream()
+                .map(RoleResponse::from)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    @Override
+    public RoleResponse get(Long id) {
+        return RoleResponse.from(findManageable(id, actorWith(PermissionCode.ROLE_VIEW)));
+    }
+
+    @Override
+    public RoleResponse update(Long id, RoleRequest request) {
+        Actor actor = actorWith(PermissionCode.ROLE_UPDATE);
+        Role role = findManageable(id, actor);
+        actor.requireAuthorityOver(request.level());
+        if (roleRepository.existsByNameIgnoreCaseAndIdNot(request.name(), id)) {
+            throw duplicateName(request.name());
+        }
+        int oldLevel = role.getLevel();
+        role.update(request.name(), request.description(), request.level());
+        roleRepository.saveAndFlush(role);
+        log.info("Role updated: id={}, level={}->{}, byUserId={}", id, oldLevel, role.getLevel(), actor.userId());
+        return RoleResponse.from(role);
+    }
+
+    @Override
+    public RoleResponse changeStatus(Long id, boolean active) {
+        Actor actor = actorWith(PermissionCode.ROLE_STATUS);
+        Role role = findManageable(id, actor);
+        if (!active && userRepository.existsByRoleId(id)) {
+            throw new ConflictException("Move the users of this role to another role before deactivating it");
+        }
+        role.setActive(active);
+        roleRepository.saveAndFlush(role);
+        log.info("Role status changed: id={}, active={}, byUserId={}", id, active, actor.userId());
+        return RoleResponse.from(role);
+    }
+
+    @Transactional(readOnly = true)
+    @Override
+    public List<PermissionResponse> permissions(Long id) {
+        Role role = findManageable(id, actorWith(PermissionCode.ROLE_VIEW));
+        return PermissionResponse.from(role.getPermissions());
+    }
+
+    @Override
+    public List<PermissionResponse> assignPermissions(Long id, Set<Long> permissionIds) {
+        Actor actor = actorWith(PermissionCode.ROLE_PERMISSION_MANAGE);
+        Role role = findManageable(id, actor);
+        List<Permission> permissions = permissionRepository.findAllById(permissionIds);
+        if (permissions.size() != permissionIds.size()) {
+            throw new NotFoundException("One or more permissions were not found");
+        }
+        // Nobody can hand out a permission they do not hold themselves.
+        permissions.forEach(p -> actor.requirePermission(p.getCode()));
+        role.addPermissions(permissions);
+        roleRepository.flush();
+        log.info("Permissions assigned: roleId={}, permissionIds={}, byUserId={}", id, permissionIds, actor.userId());
+        return PermissionResponse.from(role.getPermissions());
+    }
+
+    @Override
+    public void revokePermission(Long id, Long permissionId) {
+        Actor actor = actorWith(PermissionCode.ROLE_PERMISSION_MANAGE);
+        Role role = findManageable(id, actor);
+        if (!role.removePermission(permissionId)) {
+            throw new NotFoundException("Role " + id + " does not have permission " + permissionId);
+        }
+        roleRepository.flush();
+        log.info("Permission revoked: roleId={}, permissionId={}, byUserId={}", id, permissionId, actor.userId());
+    }
+
+    private Actor actorWith(String permission) {
+        Actor actor = currentActorProvider.current();
+        actor.requirePermission(permission);
+        return actor;
+    }
+
+    private Role findManageable(Long id, Actor actor) {
+        Role role = roleRepository.findById(id)
+                .orElseThrow(() -> new NotFoundException("Role " + id + " was not found"));
+        actor.requireAuthorityOver(role.getLevel());
+        return role;
+    }
+
+    private static ConflictException duplicateName(String name) {
+        return new ConflictException("Role name '" + name + "' already exists");
+    }
+}
