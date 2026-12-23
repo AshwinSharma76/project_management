@@ -1,6 +1,8 @@
 package com.example.project_management_backend.feature.attendance.service;
 
+import com.example.project_management_backend.common.dto.ListQuery;
 import com.example.project_management_backend.common.dto.PageResponse;
+import com.example.project_management_backend.feature.attendance.dto.AttendanceCalendarResponse;
 import com.example.project_management_backend.feature.attendance.dto.AttendanceResponse;
 import com.example.project_management_backend.feature.attendance.dto.CorrectAttendanceRequest;
 import com.example.project_management_backend.feature.attendance.dto.MonthResponse;
@@ -20,8 +22,15 @@ public interface AttendanceService {
     /** @param month null for the current month */
     MonthResponse myMonth(YearMonth month);
 
+    /**
+     * Every day of a month with its status, including leave, holidays and days without check-in.
+     *
+     * @param userId null for yourself
+     */
+    AttendanceCalendarResponse calendar(YearMonth month, Long userId);
+
     /** Days of users below the own level. Without dates: today. */
-    PageResponse<AttendanceResponse> list(LocalDate from, LocalDate to, Long userId, int page, int size);
+    PageResponse<AttendanceResponse> list(LocalDate from, LocalDate to, Long userId, ListQuery query);
 
     AttendanceResponse correct(Long id, CorrectAttendanceRequest request);
 }

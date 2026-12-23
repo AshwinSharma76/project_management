@@ -1,5 +1,6 @@
 package com.example.project_management_backend.feature.project.service;
 
+import com.example.project_management_backend.common.dto.ListQuery;
 import com.example.project_management_backend.common.dto.PageResponse;
 import com.example.project_management_backend.feature.project.dto.ProjectMemberResponse;
 import com.example.project_management_backend.feature.project.dto.ProjectRequest;
@@ -12,8 +13,7 @@ public interface ProjectService {
 
     ProjectResponse create(ProjectRequest request);
 
-    PageResponse<ProjectResponse> list(
-            String search, ProjectStatus status, Long ownerId, boolean archived, int page, int size);
+    PageResponse<ProjectResponse> list(ProjectStatus status, Long ownerId, boolean archived, ListQuery query);
 
     ProjectResponse get(Long id);
 
@@ -21,7 +21,7 @@ public interface ProjectService {
 
     ProjectResponse changeArchived(Long id, boolean archived);
 
-    List<ProjectMemberResponse> members(Long id);
+    PageResponse<ProjectMemberResponse> members(Long id, ListQuery query);
 
     /** All or nothing; people who are already in the team are left as they are. */
     List<ProjectMemberResponse> addMembers(Long id, Set<Long> userIds);

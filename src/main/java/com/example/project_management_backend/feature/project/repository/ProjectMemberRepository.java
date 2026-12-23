@@ -4,6 +4,8 @@ import com.example.project_management_backend.feature.project.entity.ProjectMemb
 import jakarta.persistence.LockModeType;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -19,6 +21,13 @@ public interface ProjectMemberRepository extends JpaRepository<ProjectMember, Lo
 
     @EntityGraph(attributePaths = {"user", "user.role"})
     List<ProjectMember> findByProjectIdOrderByUserFullNameAscIdAsc(Long projectId);
+
+    /** @param pattern see SearchText. Not for emails, which team members do not see. */
+    @EntityGraph(attributePaths = {"user", "user.role"})
+    @Query("select m from ProjectMember m join m.user u where m.project.id = :projectId "
+            + "and (lower(u.fullName) like :pattern escape '!' or lower(u.username) like :pattern escape '!')")
+    Page<ProjectMember> search(@Param("projectId") Long projectId, @Param("pattern") String pattern,
+            Pageable pageable);
 
     /** Keeps the member in the team until the caller's transaction ends; a removal waits for it. */
     @Lock(LockModeType.PESSIMISTIC_READ)

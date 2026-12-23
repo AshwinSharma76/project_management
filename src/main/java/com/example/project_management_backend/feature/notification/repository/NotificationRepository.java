@@ -1,6 +1,7 @@
 package com.example.project_management_backend.feature.notification.repository;
 
 import com.example.project_management_backend.feature.notification.entity.Notification;
+import com.example.project_management_backend.feature.notification.enums.NotificationType;
 import java.time.Instant;
 import java.util.List;
 import org.springframework.data.domain.Page;
@@ -13,15 +14,18 @@ import org.springframework.data.repository.query.Param;
 
 public interface NotificationRepository extends JpaRepository<Notification, Long> {
 
-    /** Leaves out projects the user can no longer open. */
-    String MINE = "from Notification n where n.user.id = :userId "
-            + "and (:viewAll = true or n.task.project.owner.id = :userId "
-            + "or exists (select m.id from ProjectMember m where m.project = n.task.project and m.user.id = :userId)) ";
+    /** Leaves out projects the user can no longer open. Leave notifications have no task. */
+    String MINE = "from Notification n left join n.task t left join t.project p where n.user.id = :userId "
+            + "and (t.id is null or :viewAll = true or p.owner.id = :userId "
+            + "or exists (select m.id from ProjectMember m where m.project = p and m.user.id = :userId)) ";
 
-    @EntityGraph(attributePaths = {"actor", "task", "task.project"})
-    @Query("select n " + MINE + "and (:unreadOnly = false or n.readAt is null) order by n.id desc")
+    @EntityGraph(attributePaths = {"actor", "task", "task.project", "leaveRequest", "leaveRequest.leaveType"})
+    @Query("select n " + MINE + "and (:unreadOnly = false or n.readAt is null) and (:type is null or n.type = :type) "
+            + "and (lower(n.actor.fullName) like :pattern escape '!' or lower(t.title) like :pattern escape '!' "
+            + "or lower(p.name) like :pattern escape '!')")
     Page<Notification> findMine(@Param("userId") Long userId, @Param("viewAll") boolean viewAll,
-            @Param("unreadOnly") boolean unreadOnly, Pageable pageable);
+            @Param("unreadOnly") boolean unreadOnly, @Param("type") NotificationType type,
+            @Param("pattern") String pattern, Pageable pageable);
 
     @Query("select count(n) " + MINE + "and n.readAt is null")
     long countUnread(@Param("userId") Long userId, @Param("viewAll") boolean viewAll);
@@ -30,7 +34,7 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
 
     @Modifying
     @Query("update Notification n set n.readAt = :now where n.id = :id and n.readAt is null")
-    void markRead(@Param("id") Long id, @Param("now") Instant now);
+    int markRead(@Param("id") Long id, @Param("now") Instant now);
 
     @Modifying
     @Query("update Notification n set n.readAt = :now where n.user.id = :userId and n.readAt is null")

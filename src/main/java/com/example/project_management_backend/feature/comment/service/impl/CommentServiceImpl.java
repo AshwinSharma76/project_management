@@ -1,10 +1,12 @@
 package com.example.project_management_backend.feature.comment.service.impl;
 
+import com.example.project_management_backend.common.dto.ListQuery;
 import com.example.project_management_backend.common.dto.PageResponse;
 import com.example.project_management_backend.common.exception.NotFoundException;
 import com.example.project_management_backend.common.security.Actor;
 import com.example.project_management_backend.common.security.CurrentActorProvider;
 import com.example.project_management_backend.common.security.PermissionCode;
+import com.example.project_management_backend.common.util.SortFields;
 import com.example.project_management_backend.feature.activity.enums.ActivityType;
 import com.example.project_management_backend.feature.activity.service.ActivityService;
 import com.example.project_management_backend.feature.comment.dto.CommentRequest;
@@ -22,7 +24,6 @@ import com.example.project_management_backend.feature.user.repository.UserReposi
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,6 +33,9 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional
 public class CommentServiceImpl implements CommentService {
+
+    private static final SortFields SORT = new SortFields("createdAt", "c.id")
+            .value("createdAt", "c.createdAt").text("author", "c.author.fullName");
 
     private final TaskCommentRepository commentRepository;
     private final TaskRepository taskRepository;
@@ -57,11 +61,11 @@ public class CommentServiceImpl implements CommentService {
 
     @Override
     @Transactional(readOnly = true)
-    public PageResponse<CommentResponse> list(Long taskId, int page, int size) {
+    public PageResponse<CommentResponse> list(Long taskId, ListQuery query) {
         Actor actor = actorWith(PermissionCode.TASK_VIEW);
         projectAccess.findVisible(findTask(taskId).getProject().getId(), actor);
         return PageResponse.from(commentRepository
-                .findByTaskIdOrderByIdAsc(taskId, PageRequest.of(page, size))
+                .search(taskId, query.pattern(), query.pageable(SORT))
                 .map(CommentResponse::from));
     }
 

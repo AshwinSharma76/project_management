@@ -3,6 +3,9 @@ package com.example.project_management_backend.common.exception;
 import com.example.project_management_backend.common.dto.ApiResponse;
 import com.example.project_management_backend.common.filter.RequestLoggingFilter;
 import com.fasterxml.jackson.databind.exc.InvalidFormatException;
+import jakarta.servlet.DispatcherType;
+import jakarta.servlet.http.HttpServletRequest;
+import java.io.IOException;
 import java.sql.SQLException;
 import java.sql.SQLNonTransientConnectionException;
 import java.sql.SQLTransientConnectionException;
@@ -77,14 +80,16 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     /** Anything unexpected: full details go to the log, never to the client. */
     @ExceptionHandler(Exception.class)
-    ResponseEntity<ApiResponse<Void>> unexpected(Exception e) {
+    ResponseEntity<ApiResponse<Void>> unexpected(Exception e, HttpServletRequest request) {
         Throwable database = findConnectionProblem(e);
         if (database != null) {
             // One line per request: during an outage the same stack trace would flood the log
             log.error("503 database is not reachable: {}", database.getMessage());
             return respond(HttpStatus.SERVICE_UNAVAILABLE, UNAVAILABLE);
         }
-        if (DisconnectedClientHelper.isClientDisconnectedException(e)) {
+        // A failed write to a live stream always means that the client has gone, in whatever words
+        boolean stream = request.getDispatcherType() == DispatcherType.ASYNC && e instanceof IOException;
+        if (stream || DisconnectedClientHelper.isClientDisconnectedException(e)) {
             log.info("Client closed the connection before the answer was sent");
             return null;
         }

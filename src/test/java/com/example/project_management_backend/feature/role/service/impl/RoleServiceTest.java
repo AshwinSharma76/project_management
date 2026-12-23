@@ -3,16 +3,19 @@ package com.example.project_management_backend.feature.role.service.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.example.project_management_backend.common.dto.ListQuery;
 import com.example.project_management_backend.common.exception.ConflictException;
 import com.example.project_management_backend.common.exception.NotFoundException;
 import com.example.project_management_backend.common.security.Actor;
 import com.example.project_management_backend.common.security.CurrentActorProvider;
+import com.example.project_management_backend.feature.live.service.LiveEventPublisher;
 import com.example.project_management_backend.feature.permission.entity.Permission;
 import com.example.project_management_backend.feature.permission.repository.PermissionRepository;
 import com.example.project_management_backend.feature.role.dto.RoleRequest;
@@ -29,6 +32,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -43,6 +47,7 @@ class RoleServiceTest {
     @Mock PermissionRepository permissions;
     @Mock UserRepository users;
     @Mock CurrentActorProvider actorProvider;
+    @Mock LiveEventPublisher livePublisher;
     @InjectMocks RoleServiceImpl service;
 
     @BeforeEach
@@ -92,8 +97,10 @@ class RoleServiceTest {
 
     @Test
     void listAsksOnlyForLevelsBelowActor() {
-        when(roles.findByLevelGreaterThanOrderByLevelAscNameAsc(2)).thenReturn(List.of(new Role("Manager", null, 3)));
-        assertThat(service.list()).extracting(RoleResponse::name).containsExactly("Manager");
+        when(roles.search(eq(2), eq(true), eq("%man%"), any()))
+                .thenReturn(new PageImpl<>(List.of(new Role("Manager", null, 3))));
+        assertThat(service.list(true, new ListQuery("Man", null, 0, 20)).items())
+                .extracting(RoleResponse::name).containsExactly("Manager");
     }
 
     @Test

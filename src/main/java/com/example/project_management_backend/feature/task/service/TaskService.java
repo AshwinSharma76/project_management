@@ -1,5 +1,6 @@
 package com.example.project_management_backend.feature.task.service;
 
+import com.example.project_management_backend.common.dto.ListQuery;
 import com.example.project_management_backend.common.dto.PageResponse;
 import com.example.project_management_backend.feature.task.dto.TaskRequest;
 import com.example.project_management_backend.feature.task.dto.TaskResponse;
@@ -10,11 +11,11 @@ public interface TaskService {
 
     TaskResponse create(Long projectId, TaskRequest request);
 
-    PageResponse<TaskResponse> list(Long projectId, String search, TaskStatus status, TaskPriority priority,
-            Long assigneeId, int page, int size);
+    PageResponse<TaskResponse> list(Long projectId, TaskStatus status, TaskPriority priority, Long assigneeId,
+            ListQuery query);
 
     /** Tasks assigned to the current user, the most urgent due date first. */
-    PageResponse<TaskResponse> listMine(TaskStatus status, int page, int size);
+    PageResponse<TaskResponse> listMine(TaskStatus status, TaskPriority priority, ListQuery query);
 
     TaskResponse get(Long id);
 

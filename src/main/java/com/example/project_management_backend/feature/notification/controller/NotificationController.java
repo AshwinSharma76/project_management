@@ -1,9 +1,11 @@
 package com.example.project_management_backend.feature.notification.controller;
 
 import com.example.project_management_backend.common.dto.ApiResponse;
+import com.example.project_management_backend.common.dto.ListQuery;
 import com.example.project_management_backend.common.dto.PageResponse;
 import com.example.project_management_backend.feature.notification.dto.NotificationResponse;
 import com.example.project_management_backend.feature.notification.dto.UnreadCountResponse;
+import com.example.project_management_backend.feature.notification.enums.NotificationType;
 import com.example.project_management_backend.feature.notification.service.NotificationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -25,13 +27,18 @@ public class NotificationController {
 
     private final NotificationService notificationService;
 
-    @Operation(summary = "List your notifications, newest first")
+    @Operation(summary = "List your notifications, newest first. Search looks in person, task title and project name. "
+            + "Sort: createdAt, actor.")
     @GetMapping
     public ApiResponse<PageResponse<NotificationResponse>> list(
             @RequestParam(name = "unreadOnly", defaultValue = "false") boolean unreadOnly,
+            @RequestParam(name = "search", required = false) String search,
+            @RequestParam(name = "type", required = false) NotificationType type,
+            @RequestParam(name = "sort", required = false) String sort,
             @RequestParam(name = "page", defaultValue = "0") @Min(0) @Max(PageResponse.MAX_PAGE) int page,
             @RequestParam(name = "size", defaultValue = "20") @Min(1) @Max(100) int size) {
-        return ApiResponse.success("Notifications fetched", notificationService.listMine(unreadOnly, page, size));
+        return ApiResponse.success("Notifications fetched",
+                notificationService.listMine(unreadOnly, type, new ListQuery(search, sort, page, size)));
     }
 
     @Operation(summary = "Number of unread notifications, for the badge on the bell")
