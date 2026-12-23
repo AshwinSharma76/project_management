@@ -8,6 +8,9 @@ import com.example.project_management_backend.common.security.Actor;
 import com.example.project_management_backend.common.security.CurrentActorProvider;
 import com.example.project_management_backend.common.security.PermissionCode;
 import com.example.project_management_backend.common.util.SearchText;
+import com.example.project_management_backend.feature.activity.dto.Change;
+import com.example.project_management_backend.feature.activity.enums.ActivityType;
+import com.example.project_management_backend.feature.activity.service.ActivityService;
 import com.example.project_management_backend.feature.project.dto.ProjectMemberResponse;
 import com.example.project_management_backend.feature.project.dto.ProjectRequest;
 import com.example.project_management_backend.feature.project.dto.ProjectResponse;
@@ -18,10 +21,11 @@ import com.example.project_management_backend.feature.project.repository.Project
 import com.example.project_management_backend.feature.project.repository.ProjectRepository;
 import com.example.project_management_backend.feature.project.service.ProjectAccess;
 import com.example.project_management_backend.feature.project.service.ProjectService;
+import com.example.project_management_backend.feature.task.entity.Task;
 import com.example.project_management_backend.feature.task.repository.TaskRepository;
 import com.example.project_management_backend.feature.user.entity.User;
 import com.example.project_management_backend.feature.user.repository.UserRepository;
-import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
@@ -46,6 +50,7 @@ public class ProjectServiceImpl implements ProjectService {
     private final UserRepository userRepository;
     private final TaskRepository taskRepository;
     private final ProjectAccess projectAccess;
+    private final ActivityService activityService;
     private final CurrentActorProvider currentActorProvider;
 
     @Override
@@ -56,6 +61,7 @@ public class ProjectServiceImpl implements ProjectService {
         ProjectStatus status = request.status() == null ? ProjectStatus.PLANNED : request.status();
         Project project = projectRepository.saveAndFlush(new Project(request.name(), request.description(), owner,
                 request.startDate(), request.endDate(), status));
+        activityService.record(actor, project, ActivityType.PROJECT_CREATED, List.of());
         log.info("Project created: id={}, ownerId={}, byUserId={}", project.getId(), owner.getId(), actor.userId());
         return ProjectResponse.from(project);
     }
@@ -87,21 +93,34 @@ public class ProjectServiceImpl implements ProjectService {
         boolean sameOwner = request.ownerId() == null || project.isOwnedBy(request.ownerId());
         User owner = sameOwner ? project.getOwner() : findAssignableUser(request.ownerId(), actor);
         ProjectStatus status = request.status() == null ? project.getStatus() : request.status();
+        List<Change> changes = new ArrayList<>();
+        Change.compare(changes, "name", project.getName(), request.name());
+        Change.compareLongText(changes, "description", project.getDescription(), request.description());
+        Change.compareUsers(changes, "owner", oldOwner, owner);
+        Change.compare(changes, "startDate", project.getStartDate(), request.startDate());
+        Change.compare(changes, "endDate", project.getEndDate(), request.endDate());
+        Change.compare(changes, "status", project.getStatus(), status);
         project.update(request.name(), request.description(), owner, request.startDate(), request.endDate(), status);
         projectRepository.saveAndFlush(project);
         log.info("Project updated: id={}, ownerId={}, status={}, byUserId={}",
                 id, owner.getId(), status, actor.userId());
-        ProjectResponse response = ProjectResponse.from(project);
-        if (!sameOwner && !memberRepository.existsByProjectIdAndUserId(id, oldOwner.getId())) {
-            taskRepository.unassignOpenTasks(id, oldOwner.getId(), Instant.now());
+        if (!changes.isEmpty()) {
+            activityService.record(actor, project, ActivityType.PROJECT_UPDATED, changes);
         }
-        return response;
+        if (!sameOwner && !memberRepository.existsByProjectIdAndUserId(id, oldOwner.getId())) {
+            unassignOpenTasks(id, oldOwner, actor);
+        }
+        return ProjectResponse.from(project);
     }
 
     @Override
     public ProjectResponse changeArchived(Long id, boolean archived) {
         Actor actor = actorWith(PermissionCode.PROJECT_ARCHIVE);
         Project project = projectAccess.findManaged(id, actor);
+        if (project.isArchived() != archived) {
+            activityService.record(actor, project,
+                    archived ? ActivityType.PROJECT_ARCHIVED : ActivityType.PROJECT_RESTORED, List.of());
+        }
         project.setArchived(archived);
         projectRepository.saveAndFlush(project);
         log.info("Project archive changed: id={}, archived={}, byUserId={}", id, archived, actor.userId());
@@ -123,6 +142,8 @@ public class ProjectServiceImpl implements ProjectService {
             User user = findAssignableUser(userId, actor);
             if (!memberRepository.existsByProjectIdAndUserId(id, userId)) {
                 memberRepository.save(new ProjectMember(project, user));
+                activityService.record(actor, project, ActivityType.MEMBER_ADDED,
+                        List.of(new Change("member", null, user.getFullName())));
             }
         }
         memberRepository.flush();
@@ -139,10 +160,21 @@ public class ProjectServiceImpl implements ProjectService {
         requireSelfOrBelow(member.getUser(), actor);
         memberRepository.delete(member);
         memberRepository.flush();
+        activityService.record(actor, project, ActivityType.MEMBER_REMOVED,
+                List.of(new Change("member", member.getUser().getFullName(), null)));
         if (!project.isOwnedBy(userId)) {
-            taskRepository.unassignOpenTasks(id, userId, Instant.now());
+            unassignOpenTasks(id, member.getUser(), actor);
         }
         log.info("Project member removed: projectId={}, userId={}, byUserId={}", id, userId, actor.userId());
+    }
+
+    /** For somebody who left the project. Finished tasks keep their assignee as a record of who did the work. */
+    private void unassignOpenTasks(Long projectId, User user, Actor actor) {
+        for (Task task : taskRepository.findOpenAndLock(projectId, user.getId())) {
+            task.unassign();
+            activityService.record(actor, task, ActivityType.TASK_UPDATED,
+                    List.of(new Change("assignee", user.getFullName(), null)));
+        }
     }
 
     private Actor actorWith(String permission) {

@@ -86,6 +86,10 @@ public class Task {
         this.dueDate = dueDate;
     }
 
+    public void unassign() {
+        this.assignee = null;
+    }
+
     public void changeStatus(TaskStatus status) {
         this.status = status;
     }

@@ -9,3 +9,5 @@ databaseChangeLog:
       file: db/changelog/changes/004-projects.sql
   - include:
       file: db/changelog/changes/005-tasks-comments.sql
+  - include:
+      file: db/changelog/changes/006-activities.sql

@@ -7,6 +7,9 @@ import com.example.project_management_backend.common.security.Actor;
 import com.example.project_management_backend.common.security.CurrentActorProvider;
 import com.example.project_management_backend.common.security.PermissionCode;
 import com.example.project_management_backend.common.util.SearchText;
+import com.example.project_management_backend.feature.activity.dto.Change;
+import com.example.project_management_backend.feature.activity.enums.ActivityType;
+import com.example.project_management_backend.feature.activity.service.ActivityService;
 import com.example.project_management_backend.feature.project.entity.Project;
 import com.example.project_management_backend.feature.project.repository.ProjectMemberRepository;
 import com.example.project_management_backend.feature.project.service.ProjectAccess;
@@ -19,6 +22,8 @@ import com.example.project_management_backend.feature.task.repository.TaskReposi
 import com.example.project_management_backend.feature.task.service.TaskService;
 import com.example.project_management_backend.feature.user.entity.User;
 import com.example.project_management_backend.feature.user.repository.UserRepository;
+import java.util.ArrayList;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
@@ -37,6 +42,7 @@ public class TaskServiceImpl implements TaskService {
     private final ProjectMemberRepository memberRepository;
     private final UserRepository userRepository;
     private final ProjectAccess projectAccess;
+    private final ActivityService activityService;
     private final CurrentActorProvider currentActorProvider;
 
     @Override
@@ -48,6 +54,9 @@ public class TaskServiceImpl implements TaskService {
         User creator = userRepository.findById(actor.userId()).orElseThrow();
         Task task = taskRepository.saveAndFlush(new Task(project, creator, request.title(), request.description(),
                 priority, assignee, request.dueDate()));
+        List<Change> changes = new ArrayList<>();
+        Change.compareUsers(changes, "assignee", null, assignee);
+        activityService.record(actor, task, ActivityType.TASK_CREATED, changes);
         log.info("Task created: id={}, projectId={}, assigneeId={}, byUserId={}",
                 task.getId(), projectId, request.assigneeId(), actor.userId());
         return TaskResponse.from(task);
@@ -94,8 +103,17 @@ public class TaskServiceImpl implements TaskService {
                     ? task.getAssignee() : findAssignee(request.assigneeId(), project);
         }
         TaskPriority priority = request.priority() == null ? task.getPriority() : request.priority();
+        List<Change> changes = new ArrayList<>();
+        Change.compare(changes, "title", task.getTitle(), request.title());
+        Change.compareLongText(changes, "description", task.getDescription(), request.description());
+        Change.compare(changes, "priority", task.getPriority(), priority);
+        Change.compareUsers(changes, "assignee", task.getAssignee(), assignee);
+        Change.compare(changes, "dueDate", task.getDueDate(), request.dueDate());
         task.update(request.title(), request.description(), priority, assignee, request.dueDate());
         taskRepository.saveAndFlush(task);
+        if (!changes.isEmpty()) {
+            activityService.record(actor, task, ActivityType.TASK_UPDATED, changes);
+        }
         log.info("Task updated: id={}, assigneeId={}, byUserId={}", id, request.assigneeId(), actor.userId());
         return TaskResponse.from(task);
     }
@@ -112,6 +130,10 @@ public class TaskServiceImpl implements TaskService {
         TaskStatus old = task.getStatus();
         task.changeStatus(status);
         taskRepository.saveAndFlush(task);
+        if (old != status) {
+            activityService.record(actor, task, ActivityType.TASK_STATUS_CHANGED,
+                    List.of(new Change("status", old.name(), status.name())));
+        }
         log.info("Task status changed: id={}, {}->{}, byUserId={}", id, old, status, actor.userId());
         return TaskResponse.from(task);
     }

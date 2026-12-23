@@ -5,6 +5,8 @@ import com.example.project_management_backend.common.exception.NotFoundException
 import com.example.project_management_backend.common.security.Actor;
 import com.example.project_management_backend.common.security.CurrentActorProvider;
 import com.example.project_management_backend.common.security.PermissionCode;
+import com.example.project_management_backend.feature.activity.enums.ActivityType;
+import com.example.project_management_backend.feature.activity.service.ActivityService;
 import com.example.project_management_backend.feature.comment.dto.CommentRequest;
 import com.example.project_management_backend.feature.comment.dto.CommentResponse;
 import com.example.project_management_backend.feature.comment.entity.TaskComment;
@@ -16,6 +18,7 @@ import com.example.project_management_backend.feature.task.entity.Task;
 import com.example.project_management_backend.feature.task.repository.TaskRepository;
 import com.example.project_management_backend.feature.user.entity.User;
 import com.example.project_management_backend.feature.user.repository.UserRepository;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
@@ -33,6 +36,7 @@ public class CommentServiceImpl implements CommentService {
     private final TaskRepository taskRepository;
     private final UserRepository userRepository;
     private final ProjectAccess projectAccess;
+    private final ActivityService activityService;
     private final CurrentActorProvider currentActorProvider;
 
     @Override
@@ -43,6 +47,7 @@ public class CommentServiceImpl implements CommentService {
         ProjectAccess.requireNotArchived(project);
         User author = userRepository.findById(actor.userId()).orElseThrow();
         TaskComment comment = commentRepository.saveAndFlush(new TaskComment(task, author, request.text()));
+        activityService.record(actor, task, ActivityType.COMMENT_ADDED, List.of());
         log.info("Comment added: id={}, taskId={}, byUserId={}", comment.getId(), taskId, actor.userId());
         return CommentResponse.from(comment);
     }

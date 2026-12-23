@@ -5,7 +5,7 @@ import com.example.project_management_backend.feature.task.dto.TaskStatusCount;
 import com.example.project_management_backend.feature.task.entity.Task;
 import com.example.project_management_backend.feature.task.enums.TaskPriority;
 import com.example.project_management_backend.feature.task.enums.TaskStatus;
-import java.time.Instant;
+import jakarta.persistence.LockModeType;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
@@ -13,7 +13,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -54,12 +54,12 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
     Page<Task> findAssignedTo(@Param("userId") Long userId, @Param("viewAll") boolean viewAll,
             @Param("status") TaskStatus status, Pageable pageable);
 
-    /** Finished tasks keep their assignee as a record of who did the work. */
-    @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("update Task t set t.assignee = null, t.updatedAt = :now where t.project.id = :projectId "
-            + "and t.assignee.id = :userId "
-            + "and t.status <> com.example.project_management_backend.feature.task.enums.TaskStatus.DONE")
-    int unassignOpenTasks(@Param("projectId") Long projectId, @Param("userId") Long userId, @Param("now") Instant now);
+    /** Locked, because the caller is about to take them away from the user. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select t from Task t where t.project.id = :projectId and t.assignee.id = :userId "
+            + "and t.status <> com.example.project_management_backend.feature.task.enums.TaskStatus.DONE "
+            + "order by t.id")
+    List<Task> findOpenAndLock(@Param("projectId") Long projectId, @Param("userId") Long userId);
 
     /**
      * Counts tasks of active projects the user can open.
