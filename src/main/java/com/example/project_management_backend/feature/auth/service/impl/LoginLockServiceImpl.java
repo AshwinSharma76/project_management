@@ -83,6 +83,6 @@ public class LoginLockServiceImpl implements LoginLockService {
     private static TooManyRequestsException locked(Duration left) {
         long minutes = Math.max(1, left.plusSeconds(59).toMinutes());
         return new TooManyRequestsException("Too many wrong passwords. Try again in " + minutes
-                + (minutes == 1 ? " minute" : " minutes"));
+                + (minutes == 1 ? " minute" : " minutes"), left);
     }
 }

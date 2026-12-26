@@ -1,11 +1,11 @@
 package com.example.project_management_backend.common.mail;
 
 import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.task.TaskExecutor;
+import org.springframework.core.task.TaskRejectedException;
 import org.springframework.mail.MailException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -14,7 +14,6 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 /** Sends the emails of the {@link EmailOutbox}, outside of any transaction, because a mail server can be slow. */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class EmailDispatcher {
 
     /** After so many failures in a row the mail server itself has a problem. */
@@ -23,11 +22,14 @@ public class EmailDispatcher {
     private final EmailOutbox outbox;
     private final MailService mailService;
     private final AtomicBoolean waiting = new AtomicBoolean();
-    private final ExecutorService executor = Executors.newSingleThreadExecutor(task -> {
-        Thread thread = new Thread(task, "email-sender");
-        thread.setDaemon(true);
-        return thread;
-    });
+    private final TaskExecutor executor;
+
+    public EmailDispatcher(EmailOutbox outbox, MailService mailService,
+            @Qualifier("emailExecutor") TaskExecutor executor) {
+        this.outbox = outbox;
+        this.mailService = mailService;
+        this.executor = executor;
+    }
 
     /** In the background, as soon as the transaction of the caller is committed. */
     public void sendAfterCommit() {
@@ -35,18 +37,28 @@ public class EmailDispatcher {
             @Override
             public void afterCommit() {
                 if (waiting.compareAndSet(false, true)) {
-                    executor.execute(() -> {
-                        waiting.set(false);
-                        sendWaiting();
-                    });
+                    start();
                 }
             }
         });
     }
 
+    private void start() {
+        try {
+            executor.execute(() -> {
+                waiting.set(false);
+                sendWaiting();
+            });
+        } catch (TaskRejectedException e) {
+            // For example while the application stops. The emails stay in the outbox for the next call.
+            waiting.set(false);
+            log.warn("Emails are sent later: {}", e.getMessage());
+        }
+    }
+
     /** Sends everything that is due. What fails is tried again by a later call. */
     public void sendWaiting() {
-        if (!mailService.isConfigured()) {
+        if (!mailService.isConfigured() || mailService.pausedFor().isPresent()) {
             return;
         }
         try {
@@ -54,7 +66,8 @@ public class EmailDispatcher {
             List<EmailOutbox.Email> emails = outbox.take();
             while (!emails.isEmpty()) {
                 for (EmailOutbox.Email email : emails) {
-                    if (failures >= MAX_FAILURES) {
+                    if (failures >= MAX_FAILURES || mailService.pausedFor().isPresent()) {
+                        failures = MAX_FAILURES;
                         outbox.giveBack(email.id());
                     } else {
                         failures = send(email) ? 0 : failures + 1;

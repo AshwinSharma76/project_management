@@ -12,7 +12,9 @@ import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -32,16 +34,26 @@ public class LiveStreams {
     private static final int MAX_WAITING = 1000;
 
     private final Set<Client> clients = ConcurrentHashMap.newKeySet();
-    /** A client uses one thread at most, and only while something is sent to it, so a slow one delays nobody else. */
-    private final ExecutorService sender = Executors.newCachedThreadPool(task -> {
-        Thread thread = new Thread(task, "live-sender");
-        thread.setDaemon(true);
-        return thread;
-    });
+    /** A client uses one thread at most, and only while something is sent to it. */
+    private final ExecutorService sender;
     private final Duration lifetime;
 
-    public LiveStreams(@Value("${app.live.stream-lifetime}") Duration lifetime) {
+    public LiveStreams(@Value("${app.live.stream-lifetime}") Duration lifetime,
+            @Value("${app.threads.live}") int threads) {
         this.lifetime = lifetime;
+        this.sender = newSender(threads);
+    }
+
+    /** Each client is in the queue once at most, so {@link #MAX_STREAMS} also limits its length. */
+    private static ExecutorService newSender(int threads) {
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(threads, threads, 1, TimeUnit.MINUTES,
+                new LinkedBlockingQueue<>(), task -> {
+                    Thread thread = new Thread(task, "live-sender");
+                    thread.setDaemon(true);
+                    return thread;
+                });
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
     }
 
     private record Client(Long userId, SseEmitter emitter, Instant end, Outbox outbox) {
