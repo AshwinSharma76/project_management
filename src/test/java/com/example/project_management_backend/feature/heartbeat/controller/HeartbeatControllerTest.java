@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.example.project_management_backend.common.config.SecurityConfig;
+import com.example.project_management_backend.common.ratelimit.RateLimiter;
 import com.example.project_management_backend.feature.auth.service.AuthService;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -28,6 +29,7 @@ class HeartbeatControllerTest {
 
     @Autowired MockMvc mvc;
     @MockitoBean AuthService authService;
+    @MockitoBean RateLimiter rateLimiter;
     @MockitoBean DataSource dataSource;
 
     @Test

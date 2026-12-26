@@ -58,7 +58,9 @@ public class OpenApiConfig {
             if (hasPathVariable) {
                 addError(responses, "404", "Not found");
             }
+            addError(responses, "429", "Too many requests; the Retry-After header says how many seconds to wait");
             addError(responses, "500", "Unexpected error; quote the requestId when reporting it");
+            addError(responses, "503", "Database or email is not available right now; see the Retry-After header");
         }
         if (PUBLIC_PATHS.contains(path)) {
             operation.setSecurity(List.of());

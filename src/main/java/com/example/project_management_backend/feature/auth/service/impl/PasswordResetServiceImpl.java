@@ -18,10 +18,12 @@ import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.task.TaskExecutor;
+import org.springframework.core.task.TaskRejectedException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,6 +47,7 @@ public class PasswordResetServiceImpl implements PasswordResetService {
     private final MailService mailService;
     private final CurrentActorProvider currentActorProvider;
     private final TransactionTemplate transaction;
+    private final TaskExecutor otpExecutor;
     private final Duration otpLifetime;
     private final Duration responseTime;
     private final String unknownOtpHash;
@@ -53,6 +56,7 @@ public class PasswordResetServiceImpl implements PasswordResetService {
             RefreshTokenRepository refreshTokenRepository, LoginLockService loginLockService,
             PasswordEncoder passwordEncoder, MailService mailService,
             CurrentActorProvider currentActorProvider, TransactionTemplate transaction,
+            @Qualifier("otpExecutor") TaskExecutor otpExecutor,
             @Value("${app.password-reset.otp-lifetime}") Duration otpLifetime,
             @Value("${app.password-reset.response-time}") Duration responseTime) {
         this.userRepository = userRepository;
@@ -63,6 +67,7 @@ public class PasswordResetServiceImpl implements PasswordResetService {
         this.mailService = mailService;
         this.currentActorProvider = currentActorProvider;
         this.transaction = transaction;
+        this.otpExecutor = otpExecutor;
         this.otpLifetime = otpLifetime;
         this.responseTime = responseTime;
         this.unknownOtpHash = passwordEncoder.encode("no such otp");
@@ -78,11 +83,19 @@ public class PasswordResetServiceImpl implements PasswordResetService {
             throw new ServiceUnavailableException(
                     "Password reset by email is not set up. Ask an administrator to reset your password.");
         }
+        requireWorkingMailServer();
         Instant answerAt = Instant.now().plus(responseTime);
         IssuedOtp issued = transaction.execute(status -> issueOtpFor(email).orElse(null));
         if (issued != null) {
-            String requestId = MDC.get(RequestLoggingFilter.REQUEST_ID);
-            CompletableFuture.runAsync(() -> {
+            sendInBackground(issued);
+        }
+        waitUntil(answerAt);
+    }
+
+    private void sendInBackground(IssuedOtp issued) {
+        String requestId = MDC.get(RequestLoggingFilter.REQUEST_ID);
+        try {
+            otpExecutor.execute(() -> {
                 MDC.put(RequestLoggingFilter.REQUEST_ID, requestId);
                 try {
                     sendOtp(issued);
@@ -90,8 +103,18 @@ public class PasswordResetServiceImpl implements PasswordResetService {
                     MDC.remove(RequestLoggingFilter.REQUEST_ID);
                 }
             });
+        } catch (TaskRejectedException e) {
+            // Not told to the client: only known addresses get this far, so the answer would reveal that this is one
+            log.error("Password OTP not sent, too many are waiting: userId={}", issued.userId());
         }
-        waitUntil(answerAt);
+    }
+
+    /** Before an OTP is created, because every one counts towards the limit of the user. */
+    private void requireWorkingMailServer() {
+        mailService.pausedFor().ifPresent(wait -> {
+            throw new ServiceUnavailableException(
+                    "Emails cannot be sent right now. Please try again in a moment.", wait);
+        });
     }
 
     @Override
@@ -106,6 +129,7 @@ public class PasswordResetServiceImpl implements PasswordResetService {
         if (!isAvailable()) {
             throw new ServiceUnavailableException("No email account is set up on the server");
         }
+        requireWorkingMailServer();
         IssuedOtp issued = transaction.execute(status ->
                 issueOtp(userRepository.findById(userId).orElseThrow()).orElse(null));
         if (issued == null) {

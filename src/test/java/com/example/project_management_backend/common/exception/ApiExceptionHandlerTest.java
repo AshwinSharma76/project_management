@@ -16,6 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.example.project_management_backend.common.config.SecurityConfig;
 import com.example.project_management_backend.common.dto.PageResponse;
 import com.example.project_management_backend.common.security.Actor;
+import com.example.project_management_backend.common.ratelimit.RateLimiter;
 import com.example.project_management_backend.feature.auth.service.AuthService;
 import com.example.project_management_backend.feature.role.controller.RoleController;
 import com.example.project_management_backend.feature.role.service.RoleService;
@@ -57,6 +58,7 @@ class ApiExceptionHandlerTest {
 
     @Autowired MockMvc mvc;
     @MockitoBean AuthService authService;
+    @MockitoBean RateLimiter rateLimiter;
     @MockitoBean RoleService roleService;
 
     @Test

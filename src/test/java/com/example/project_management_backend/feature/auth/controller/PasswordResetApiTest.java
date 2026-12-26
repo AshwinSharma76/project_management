@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -22,7 +23,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
 import java.util.HashMap;
 import java.util.List;
+import java.time.Duration;
 import java.util.Map;
+import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.BeforeEach;
@@ -117,6 +120,15 @@ class PasswordResetApiTest {
 
         doThrow(new MailSendException("down")).when(mail).send(any(), any(), any());
         forgot(EMAIL).andExpect(status().isOk());
+    }
+
+    @Test
+    void noCodeIsUsedUpWhileTheMailServerIsPaused() throws Exception {
+        when(mail.pausedFor()).thenReturn(Optional.of(Duration.ofMillis(41_500)));
+        forgot(EMAIL).andExpect(status().isServiceUnavailable()).andExpect(header().string("Retry-After", "42"));
+        forgot("zq.nobody@example.com").andExpect(status().isServiceUnavailable());
+        assertThat(jdbc.queryForList("select 1 from password_reset_codes where user_id = ?", user.getId())).isEmpty();
+        verify(mail, never()).send(any(), any(), any());
     }
 
     @Test

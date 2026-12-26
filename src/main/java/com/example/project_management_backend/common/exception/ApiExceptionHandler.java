@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.sql.SQLException;
 import java.sql.SQLNonTransientConnectionException;
 import java.sql.SQLTransientConnectionException;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -45,15 +46,16 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static final String UNEXPECTED = "Something went wrong. Please try again later.";
     private static final String UNAVAILABLE = "The service is temporarily unavailable. Please try again in a moment.";
+    private static final Duration DATABASE_RETRY = Duration.ofSeconds(10);
 
     @ExceptionHandler(ApiException.class)
     ResponseEntity<ApiResponse<Void>> expected(ApiException e) {
-        return rejected(e.getStatus(), e);
+        return rejected(e.getStatus(), e, e.getRetryAfter());
     }
 
     @ExceptionHandler(AccessDeniedException.class)
     ResponseEntity<ApiResponse<Void>> denied(AccessDeniedException e) {
-        return rejected(HttpStatus.FORBIDDEN, e);
+        return rejected(HttpStatus.FORBIDDEN, e, null);
     }
 
     /** Two requests racing past the service checks end up here, stopped by a database constraint. */
@@ -85,7 +87,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         if (database != null) {
             // One line per request: during an outage the same stack trace would flood the log
             log.error("503 database is not reachable: {}", database.getMessage());
-            return respond(HttpStatus.SERVICE_UNAVAILABLE, UNAVAILABLE);
+            return respond(HttpStatus.SERVICE_UNAVAILABLE, UNAVAILABLE, DATABASE_RETRY);
         }
         // A failed write to a live stream always means that the client has gone, in whatever words
         boolean stream = request.getDispatcherType() == DispatcherType.ASYNC && e instanceof IOException;
@@ -188,15 +190,23 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         return problem == null || problem.getDetail() == null ? "Invalid request" : problem.getDetail();
     }
 
-    private static ResponseEntity<ApiResponse<Void>> rejected(HttpStatus status, Exception e) {
+    private static ResponseEntity<ApiResponse<Void>> rejected(HttpStatus status, Exception e,
+            Duration retryAfter) {
         // Messages can include user input; strip control characters so it cannot forge log lines.
         log.warn("{} {}", status.value(), e.getMessage().replaceAll("\\p{Cntrl}", "_"));
-        return respond(status, e.getMessage());
+        return respond(status, e.getMessage(), retryAfter);
     }
 
     private static ResponseEntity<ApiResponse<Void>> respond(HttpStatus status, String message) {
-        return ResponseEntity.status(status)
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(ApiResponse.error(message));
+        return respond(status, message, null);
+    }
+
+    private static ResponseEntity<ApiResponse<Void>> respond(HttpStatus status, String message, Duration retryAfter) {
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON);
+        if (retryAfter != null) {
+            long seconds = Math.max(1, retryAfter.plusMillis(999).toSeconds());
+            response.header(HttpHeaders.RETRY_AFTER, String.valueOf(seconds));
+        }
+        return response.body(ApiResponse.error(message));
     }
 }
