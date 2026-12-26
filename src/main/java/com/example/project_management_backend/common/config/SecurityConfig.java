@@ -1,7 +1,9 @@
 package com.example.project_management_backend.common.config;
 
 import com.example.project_management_backend.common.dto.ApiResponse;
+import com.example.project_management_backend.common.filter.RateLimitFilter;
 import com.example.project_management_backend.common.filter.RequestLoggingFilter;
+import com.example.project_management_backend.common.ratelimit.RateLimiter;
 import com.example.project_management_backend.common.security.JwtAuthenticationFilter;
 import com.example.project_management_backend.feature.auth.service.AuthService;
 import com.example.project_management_backend.feature.heartbeat.controller.HeartbeatController;
@@ -15,6 +17,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.Customizer;
@@ -43,7 +46,7 @@ public class SecurityConfig {
         "/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**", "/error"};
 
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http, AuthService authService,
+    SecurityFilterChain securityFilterChain(HttpSecurity http, AuthService authService, RateLimiter rateLimiter,
             AuthenticationEntryPoint authenticationEntryPoint,
             @Qualifier("handlerExceptionResolver") HandlerExceptionResolver exceptionResolver) throws Exception {
         return http
@@ -63,6 +66,7 @@ public class SecurityConfig {
                 .exceptionHandling(e -> e.authenticationEntryPoint(authenticationEntryPoint))
                 .addFilterBefore(new JwtAuthenticationFilter(authService, exceptionResolver),
                         UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(new RateLimitFilter(rateLimiter, exceptionResolver), JwtAuthenticationFilter.class)
                 .build();
     }
 
@@ -73,7 +77,7 @@ public class SecurityConfig {
         cors.setAllowedOrigins(allowedOrigins);
         cors.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE"));
         cors.setAllowedHeaders(List.of("*"));
-        cors.setExposedHeaders(List.of(RequestLoggingFilter.REQUEST_ID_HEADER));
+        cors.setExposedHeaders(List.of(RequestLoggingFilter.REQUEST_ID_HEADER, HttpHeaders.RETRY_AFTER));
         cors.setMaxAge(Duration.ofHours(1));
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", cors);

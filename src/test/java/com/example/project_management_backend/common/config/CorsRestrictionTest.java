@@ -4,6 +4,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.example.project_management_backend.common.ratelimit.RateLimiter;
 import com.example.project_management_backend.feature.auth.service.AuthService;
 import com.example.project_management_backend.feature.heartbeat.controller.HeartbeatController;
 import javax.sql.DataSource;
@@ -24,6 +25,7 @@ class CorsRestrictionTest {
 
     @Autowired MockMvc mvc;
     @MockitoBean AuthService authService;
+    @MockitoBean RateLimiter rateLimiter;
     @MockitoBean DataSource dataSource;
 
     private ResultActions preflight(String origin) throws Exception {
