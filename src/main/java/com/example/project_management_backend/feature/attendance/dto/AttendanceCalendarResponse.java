@@ -13,12 +13,13 @@ import java.util.Map;
 public record AttendanceCalendarResponse(String month, UserSummary user, Map<DayStatus, Long> totals, List<Day> days) {
 
     /**
-     * @param status null when it is not decided yet: today before the check-in, the future, and days before joining
+     * @param status null when it is not decided yet: today without an entry, the future, and days before joining
+     * @param otherHalf only with HALF_DAY: LEAVE or ABSENT; null on a weekend or a holiday
      * @param holiday name of the holiday
      * @param leave approved leave on this day
-     * @param workMode null without a check-in
+     * @param workMode null when the user did not work
      */
-    public record Day(LocalDate date, DayStatus status, String holiday, List<DayLeave> leave, Instant checkInAt,
+    public record Day(LocalDate date, DayStatus status, DayStatus otherHalf, String holiday, List<DayLeave> leave, Instant checkInAt,
             Instant checkOutAt, WorkMode workMode, long breakMinutes, int lateMinutes, int overtimeMinutes) {
     }
 

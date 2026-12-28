@@ -44,6 +44,11 @@ public interface LeaveRequestRepository extends JpaRepository<LeaveRequest, Long
             @Param("departmentId") Long departmentId, @Param("typeId") Long typeId, @Param("from") LocalDate from,
             @Param("to") LocalDate to, @Param("pattern") String pattern, Pageable pageable);
 
+    /** How many wait for the actor; the same rule as in the list of the team. */
+    @Query("select count(r) from LeaveRequest r join r.user u where u.role.level > :level "
+            + "and (:all = true or u.manager.id = :actorId) and r.status = PENDING")
+    long countPending(@Param("level") int level, @Param("all") boolean all, @Param("actorId") Long actorId);
+
     /** Approved leave of the actor, their department and the users they decide on. */
     @EntityGraph(attributePaths = "user")
     @Query("select r from LeaveRequest r where r.status = 'APPROVED' and r.endDate >= :from and r.startDate <= :to "

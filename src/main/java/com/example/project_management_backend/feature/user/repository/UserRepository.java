@@ -49,6 +49,15 @@ public interface UserRepository extends JpaRepository<User, Long> {
             @Param("departmentId") Long departmentId, @Param("active") Boolean active,
             @Param("pattern") String pattern, Pageable pageable);
 
+    /** @param departmentId null for all departments */
+    @EntityGraph(attributePaths = {"role", "shift"})
+    @Query("select u from User u join u.role r left join u.department d where u.active = true and r.level > :level "
+            + "and (:departmentId is null or d.id = :departmentId) order by lower(u.fullName), u.id")
+    List<User> findActiveBelow(@Param("level") int level, @Param("departmentId") Long departmentId);
+
+    @EntityGraph(attributePaths = {"role", "shift"})
+    List<User> findWithShiftByIdIn(Collection<Long> ids);
+
     /** Who reports to this manager. */
     List<User> findByManagerIdAndActiveTrueOrderByFullNameAscIdAsc(Long managerId);
 

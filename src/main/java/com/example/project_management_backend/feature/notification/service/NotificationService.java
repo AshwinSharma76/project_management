@@ -25,6 +25,12 @@ public interface NotificationService {
     void tasksDueSoon(List<Task> tasks);
 
     /**
+     * Tells every assignee that the task is late, and their manager. When the manager cannot open the project, the
+     * project owner hears of it instead. Each of them gets a single email.
+     */
+    void tasksOverdue(List<Task> tasks);
+
+    /**
      * Tells the mentioned people, the author of the answered comment, the project owner, the assignee and everybody in
      * the team who commented before. Each of them once.
      *

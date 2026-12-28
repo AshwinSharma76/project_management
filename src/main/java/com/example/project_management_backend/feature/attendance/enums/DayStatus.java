@@ -1,11 +1,14 @@
 package com.example.project_management_backend.feature.attendance.enums;
 
 public enum DayStatus {
-    /** Checked in. */
     PRESENT,
-    /** Checked in, with leave for the other half. */
+    /** Worked for half of the day. The other half is approved leave, or otherwise absence. */
     HALF_DAY,
     LEAVE, HOLIDAY, WEEKEND,
-    /** A past working day without check-in and without leave for the whole day. */
-    ABSENT
+    /** Also a past working day without any entry and without leave for the whole day. */
+    ABSENT;
+
+    public boolean isWorked() {
+        return this == PRESENT || this == HALF_DAY;
+    }
 }

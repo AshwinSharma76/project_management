@@ -22,7 +22,7 @@ public record NotificationResponse(Long id, NotificationType type, UserSummary a
         ProjectSummary project, Long commentId, LeaveSummary leave, CorrectionSummary correction, boolean read,
         Instant createdAt) {
 
-    public record TaskSummary(Long id, String title, LocalDate dueDate) {
+    public record TaskSummary(Long id, String title, LocalDate dueDate, UserSummary assignee) {
     }
 
     public record ProjectSummary(Long id, String name) {
@@ -39,7 +39,8 @@ public record NotificationResponse(Long id, NotificationType type, UserSummary a
         LeaveRequest leave = n.getLeaveRequest();
         AttendanceCorrection correction = n.getAttendanceCorrection();
         return new NotificationResponse(n.getId(), n.getType(), UserSummary.from(n.getActor()),
-                task == null ? null : new TaskSummary(task.getId(), task.getTitle(), task.getDueDate()),
+                task == null ? null : new TaskSummary(task.getId(), task.getTitle(), task.getDueDate(),
+                        UserSummary.from(task.getAssignee())),
                 task == null ? null : new ProjectSummary(task.getProject().getId(), task.getProject().getName()),
                 n.getComment() == null ? null : n.getComment().getId(),
                 leave == null ? null : new LeaveSummary(leave.getId(), leave.getLeaveType().getName(),

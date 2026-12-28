@@ -17,6 +17,7 @@ import com.example.project_management_backend.common.security.Actor;
 import com.example.project_management_backend.common.security.CurrentActorProvider;
 import com.example.project_management_backend.feature.attendance.entity.Attendance;
 import com.example.project_management_backend.feature.attendance.repository.AttendanceRepository;
+import com.example.project_management_backend.feature.attendance.service.AttendanceRules;
 import com.example.project_management_backend.feature.leave.entity.LeaveType;
 import com.example.project_management_backend.feature.leave.enums.HalfDay;
 import com.example.project_management_backend.feature.leave.repository.LeaveTypeRepository;
@@ -69,6 +70,7 @@ class LeaveApiTest {
     @Autowired PermissionRepository permissions;
     @Autowired LeaveTypeRepository types;
     @Autowired AttendanceRepository attendance;
+    @Autowired AttendanceRules attendanceRules;
     @Autowired JdbcTemplate jdbc;
     @Value("${app.time-zone}") ZoneId zone;
     @MockitoBean CurrentActorProvider actorProvider;
@@ -472,7 +474,9 @@ class LeaveApiTest {
         }
         for (int day : new int[] {2, 4}) {
             LocalDate date = LocalDate.of(2026, 3, day);
-            attendance.saveAndFlush(new Attendance(member, date, date.atTime(9, 0).atZone(zone).toInstant()));
+            Attendance recorded = new Attendance(member, date, date.atTime(9, 0).atZone(zone).toInstant());
+            attendanceRules.calculate(recorded);
+            attendance.saveAndFlush(recorded);
         }
         actAs(admin);
         send(post("/api/v1/holidays"), Map.of("date", "2026-03-05", "name", "Zq")).andExpect(status().isCreated());
@@ -484,6 +488,7 @@ class LeaveApiTest {
                 .andExpect(jsonPath("$.data.days[2].status").value("LEAVE"))
                 .andExpect(jsonPath("$.data.days[2].leave[0].leaveType").value("Casual Leave"))
                 .andExpect(jsonPath("$.data.days[3].status").value("HALF_DAY"))
+                .andExpect(jsonPath("$.data.days[3].otherHalf").value("LEAVE"))
                 .andExpect(jsonPath("$.data.days[3].leave[0].halfDay").value("SECOND_HALF"))
                 .andExpect(jsonPath("$.data.days[4].status").value("HOLIDAY"))
                 .andExpect(jsonPath("$.data.days[5].status").value("ABSENT"))

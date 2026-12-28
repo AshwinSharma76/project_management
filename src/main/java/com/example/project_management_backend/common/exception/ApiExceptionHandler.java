@@ -53,6 +53,14 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         return rejected(e.getStatus(), e, e.getRetryAfter());
     }
 
+    /** Names every wrong cell. Only their number is logged, the messages contain names of users. */
+    @ExceptionHandler(InvalidSheetException.class)
+    ResponseEntity<ApiResponse<Void>> invalidSheet(InvalidSheetException e) {
+        log.warn("400 {}", e.getMessage());
+        return ResponseEntity.badRequest().contentType(MediaType.APPLICATION_JSON).body(
+                ApiResponse.error(e.getMessage(), e.getErrors(), MDC.get(RequestLoggingFilter.REQUEST_ID)));
+    }
+
     @ExceptionHandler(AccessDeniedException.class)
     ResponseEntity<ApiResponse<Void>> denied(AccessDeniedException e) {
         return rejected(HttpStatus.FORBIDDEN, e, null);

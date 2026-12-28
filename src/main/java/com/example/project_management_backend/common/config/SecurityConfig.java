@@ -77,7 +77,8 @@ public class SecurityConfig {
         cors.setAllowedOrigins(allowedOrigins);
         cors.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE"));
         cors.setAllowedHeaders(List.of("*"));
-        cors.setExposedHeaders(List.of(RequestLoggingFilter.REQUEST_ID_HEADER, HttpHeaders.RETRY_AFTER));
+        cors.setExposedHeaders(List.of(RequestLoggingFilter.REQUEST_ID_HEADER, HttpHeaders.RETRY_AFTER,
+                HttpHeaders.CONTENT_DISPOSITION));
         cors.setMaxAge(Duration.ofHours(1));
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", cors);
