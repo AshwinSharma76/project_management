@@ -81,6 +81,25 @@ public interface UserRepository extends JpaRepository<User, Long> {
                 .filter(u -> Actor.from(u).permissions().containsAll(Set.of(first, second))).toList();
     }
 
+    /** Everybody active, except yourself and the administrator. */
+    @Query("select u from User u where u.active = true and u.role.active = true and u.role.level > 1 "
+            + "and u.id <> :userId and (lower(u.fullName) like :pattern escape '!' "
+            + "or lower(u.username) like :pattern escape '!') order by lower(u.fullName), u.id")
+    Page<User> findChatPartners(@Param("userId") Long userId, @Param("pattern") String pattern, Pageable pageable);
+
+    /** Those of these users whose name matches. */
+    @EntityGraph(attributePaths = "role")
+    @Query("select u from User u where u.id in :ids and lower(u.fullName) like :pattern escape '!' "
+            + "order by lower(u.fullName), u.id")
+    Page<User> findNamed(@Param("ids") Collection<Long> ids, @Param("pattern") String pattern, Pageable pageable);
+
+    /** Owner and members of a project whose name matches. */
+    @EntityGraph(attributePaths = "role")
+    @Query("select u from User u where (exists (select p.id from Project p where p.id = :projectId and p.owner = u) "
+            + "or exists (select m.id from ProjectMember m where m.project.id = :projectId and m.user = u)) "
+            + "and lower(u.fullName) like :pattern escape '!' order by lower(u.fullName), u.id")
+    Page<User> findTeam(@Param("projectId") Long projectId, @Param("pattern") String pattern, Pageable pageable);
+
     /** Makes a parallel change of the same user wait. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select u.id from User u where u.id = :id")

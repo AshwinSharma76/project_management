@@ -1,6 +1,8 @@
 package com.example.project_management_backend.feature.notification.entity;
 
 import com.example.project_management_backend.feature.attendance.entity.AttendanceCorrection;
+import com.example.project_management_backend.feature.chat.entity.ChatMessage;
+import com.example.project_management_backend.feature.chat.entity.ChatRoom;
 import com.example.project_management_backend.feature.comment.entity.TaskComment;
 import com.example.project_management_backend.feature.leave.entity.LeaveRequest;
 import com.example.project_management_backend.feature.notification.enums.NotificationType;
@@ -42,7 +44,7 @@ public class Notification {
     @Column(nullable = false, length = 40)
     private NotificationType type;
 
-    /** Exactly one of task, leaveRequest and attendanceCorrection is set. */
+    /** Exactly one of task, leaveRequest, attendanceCorrection and chatMessage is set. */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "task_id")
     private Task task;
@@ -54,6 +56,15 @@ public class Notification {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "attendance_correction_id")
     private AttendanceCorrection attendanceCorrection;
+
+    /** Set together with its chat; written by ChatNotificationRepository. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "chat_message_id")
+    private ChatMessage chatMessage;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "chat_room_id")
+    private ChatRoom chatRoom;
 
     /** Next to the task, for everything about comments. */
     @ManyToOne(fetch = FetchType.LAZY)

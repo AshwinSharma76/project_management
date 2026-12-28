@@ -12,6 +12,7 @@ import com.example.project_management_backend.common.util.SortFields;
 import com.example.project_management_backend.feature.activity.dto.Change;
 import com.example.project_management_backend.feature.activity.enums.ActivityType;
 import com.example.project_management_backend.feature.activity.service.ActivityService;
+import com.example.project_management_backend.feature.chat.repository.ChatRoomRepository;
 import com.example.project_management_backend.feature.live.dto.LiveEvent;
 import com.example.project_management_backend.feature.live.enums.LiveResource;
 import com.example.project_management_backend.feature.live.service.LiveEventPublisher;
@@ -73,6 +74,7 @@ public class ProjectServiceImpl implements ProjectService {
     private final UserRepository userRepository;
     private final TaskRepository taskRepository;
     private final MilestoneRepository milestoneRepository;
+    private final ChatRoomRepository chatRoomRepository;
     private final ProjectAccess projectAccess;
     private final ActivityService activityService;
     private final CurrentActorProvider currentActorProvider;
@@ -86,6 +88,7 @@ public class ProjectServiceImpl implements ProjectService {
         ProjectStatus status = request.status() == null ? ProjectStatus.PLANNED : request.status();
         Project project = projectRepository.saveAndFlush(new Project(request.name(), request.description(), owner,
                 request.startDate(), request.endDate(), status));
+        chatRoomRepository.addForProject(project.getId());
         activityService.record(actor, project, ActivityType.PROJECT_CREATED, List.of());
         log.info("Project created: id={}, ownerId={}, byUserId={}", project.getId(), owner.getId(), actor.userId());
         return response(project, actor);
@@ -244,6 +247,7 @@ public class ProjectServiceImpl implements ProjectService {
                 : ChronoUnit.DAYS.between(source.getStartDate(), request.startDate());
         Project copy = projectRepository.saveAndFlush(new Project(request.name(), source.getDescription(), owner,
                 request.startDate(), moved(source.getEndDate(), days), ProjectStatus.PLANNED));
+        chatRoomRepository.addForProject(copy.getId());
 
         Map<Long, Milestone> milestones = new LinkedHashMap<>();
         for (Milestone m : milestoneRepository.findByProjectIdOrderByIdAsc(id)) {

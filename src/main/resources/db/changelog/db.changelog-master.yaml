@@ -41,3 +41,7 @@ databaseChangeLog:
       file: db/changelog/changes/020-attendance-sheet.sql
   - include:
       file: db/changelog/changes/021-task-alerts.sql
+  - include:
+      file: db/changelog/changes/022-chat.sql
+  - include:
+      file: db/changelog/changes/023-chat-mentions.sql
