@@ -14,17 +14,21 @@ import org.springframework.data.repository.query.Param;
 
 public interface NotificationRepository extends JpaRepository<Notification, Long> {
 
-    /** Leaves out projects the user can no longer open. Leave and corrections have no task, reminders no actor. */
+    /** Leaves out projects the user can no longer open, and their chats. Many have no task, reminders no actor. */
     String MINE = "from Notification n left join n.task t left join t.project p left join n.actor x "
+            + "left join n.chatRoom r left join r.project rp "
             + "where n.user.id = :userId "
             + "and (t.id is null or :viewAll = true or p.owner.id = :userId "
-            + "or exists (select m.id from ProjectMember m where m.project = p and m.user.id = :userId)) ";
+            + "or exists (select m.id from ProjectMember m where m.project = p and m.user.id = :userId)) "
+            + "and (rp.id is null or :viewAll = true or rp.owner.id = :userId "
+            + "or exists (select m.id from ProjectMember m where m.project = rp and m.user.id = :userId)) ";
 
-    @EntityGraph(attributePaths = {"actor", "task", "task.project", "task.assignee", "leaveRequest", "leaveRequest.leaveType",
-            "attendanceCorrection"})
+    @EntityGraph(attributePaths = {"actor", "task", "task.project", "task.assignee", "leaveRequest",
+            "leaveRequest.leaveType", "attendanceCorrection", "chatRoom", "chatRoom.project", "chatMessage"})
     @Query("select n " + MINE + "and (:unreadOnly = false or n.readAt is null) and (:type is null or n.type = :type) "
             + "and (lower(x.fullName) like :pattern escape '!' or lower(t.title) like :pattern escape '!' "
-            + "or lower(p.name) like :pattern escape '!')")
+            + "or lower(p.name) like :pattern escape '!' or lower(r.name) like :pattern escape '!' "
+            + "or lower(rp.name) like :pattern escape '!')")
     Page<Notification> findMine(@Param("userId") Long userId, @Param("viewAll") boolean viewAll,
             @Param("unreadOnly") boolean unreadOnly, @Param("type") NotificationType type,
             @Param("pattern") String pattern, Pageable pageable);

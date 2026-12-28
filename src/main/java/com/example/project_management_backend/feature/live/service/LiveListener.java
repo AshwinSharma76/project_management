@@ -11,6 +11,7 @@ import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Properties;
 import java.util.Set;
@@ -36,6 +37,7 @@ public class LiveListener implements SmartLifecycle {
 
     private final LiveStreams streams;
     private final LiveAudience audience;
+    private final LivePresence presence;
     private final ObjectMapper json;
     private final String url;
     private final Properties properties = new Properties();
@@ -43,11 +45,12 @@ public class LiveListener implements SmartLifecycle {
     private volatile boolean listening;
     private volatile boolean started;
 
-    public LiveListener(LiveStreams streams, LiveAudience audience, ObjectMapper json,
+    public LiveListener(LiveStreams streams, LiveAudience audience, LivePresence presence, ObjectMapper json,
             @Value("${spring.datasource.url}") String url, @Value("${spring.datasource.username}") String username,
             @Value("${spring.datasource.password}") String password) {
         this.streams = streams;
         this.audience = audience;
+        this.presence = presence;
         this.json = json;
         this.url = url.replaceFirst("-pooler\\.", ".");
         properties.setProperty("user", username);
@@ -104,6 +107,7 @@ public class LiveListener implements SmartLifecycle {
     private void passOn(Connection connection) throws SQLException {
         PGConnection postgres = connection.unwrap(PGConnection.class);
         Instant nextPing = Instant.now().plus(PING_EVERY);
+        Set<Long> known = Set.of();
         while (started && !streams.isEmpty()) {
             PGNotification[] notifications = postgres.getNotifications(WAIT_MILLIS);
             boolean ping = Instant.now().isAfter(nextPing);
@@ -111,11 +115,36 @@ public class LiveListener implements SmartLifecycle {
                 execute(connection, "SELECT 1"); // fails when the connection is dead
                 nextPing = Instant.now().plus(PING_EVERY);
             }
+            Set<Long> userIds = streams.userIds();
             if (ping || notifications != null && notifications.length > 0) {
-                Set<Long> userIds = streams.userIds();
-                streams.send(audience.find(userIds, read(notifications)), userIds, ping);
+                List<LiveEvent> events = read(notifications);
+                // The ping also finds out who may no longer sign in, so it looks at everybody
+                Set<Long> asked = ping ? userIds : LiveAudience.concerned(userIds, events);
+                if (!asked.isEmpty()) {
+                    streams.send(audience.find(asked, events), asked, ping);
+                }
             }
+            updatePresence(userIds, known, ping);
+            known = userIds;
             streams.closeExpired();
+        }
+    }
+
+    /** Without it only the green dot is wrong, so the live updates go on. */
+    private void updatePresence(Set<Long> userIds, Set<Long> known, boolean all) {
+        Set<Long> seen = new HashSet<>(userIds);
+        if (!all) {
+            seen.removeAll(known);
+        }
+        try {
+            if (!seen.isEmpty()) {
+                presence.seen(seen);
+            }
+            if (all) {
+                presence.findGone();
+            }
+        } catch (RuntimeException e) {
+            log.warn("Online status not updated: {}", e.toString());
         }
     }
 

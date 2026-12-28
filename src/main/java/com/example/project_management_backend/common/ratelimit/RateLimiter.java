@@ -28,6 +28,8 @@ public class RateLimiter {
     /** Where passwords and OTPs can be guessed or emails be caused without logging in. */
     private static final Set<String> SENSITIVE = Set.of("/api/v1/auth/login", "/api/v1/auth/forgot-password",
             "/api/v1/auth/reset-password");
+    /** /chats and /chat-messages */
+    private static final String CHAT = "/api/v1/chat";
     private static final Set<String> READING = Set.of("GET", "HEAD", "OPTIONS");
 
     private final JwtService jwtService;
@@ -39,6 +41,8 @@ public class RateLimiter {
     private final TokenBuckets anonymous;
     private final TokenBuckets reads;
     private final TokenBuckets writes;
+    private final TokenBuckets chatReads;
+    private final TokenBuckets chatWrites;
 
     public RateLimiter(JwtService jwtService, SharedRateLimit shared,
             @Value("${app.rate-limit.enabled}") boolean enabled,
@@ -46,7 +50,9 @@ public class RateLimiter {
             @Value("${app.rate-limit.login-per-minute}") int loginPerMinute,
             @Value("${app.rate-limit.anonymous-per-minute}") int anonymousPerMinute,
             @Value("${app.rate-limit.read-per-minute}") int readPerMinute,
-            @Value("${app.rate-limit.write-per-minute}") int writePerMinute) {
+            @Value("${app.rate-limit.write-per-minute}") int writePerMinute,
+            @Value("${app.rate-limit.chat-read-per-minute}") int chatReadPerMinute,
+            @Value("${app.rate-limit.chat-write-per-minute}") int chatWritePerMinute) {
         this.jwtService = jwtService;
         this.shared = shared;
         this.enabled = enabled;
@@ -56,6 +62,8 @@ public class RateLimiter {
         this.anonymous = new TokenBuckets(anonymousPerMinute, System::nanoTime);
         this.reads = new TokenBuckets(readPerMinute, System::nanoTime);
         this.writes = new TokenBuckets(writePerMinute, System::nanoTime);
+        this.chatReads = new TokenBuckets(chatReadPerMinute, System::nanoTime);
+        this.chatWrites = new TokenBuckets(chatWritePerMinute, System::nanoTime);
     }
 
     /** @throws TooManyRequestsException when the client has to wait */
@@ -64,7 +72,7 @@ public class RateLimiter {
         if (!enabled || UNLIMITED.contains(path)) {
             return;
         }
-        Duration wait = SENSITIVE.contains(path) ? takeLogin(request) : takeOther(request);
+        Duration wait = SENSITIVE.contains(path) ? takeLogin(request) : takeOther(request, path);
         if (!wait.isZero()) {
             long seconds = Math.max(1, wait.plusMillis(999).toSeconds());
             throw new TooManyRequestsException("Too many requests. Please try again in " + seconds
@@ -79,12 +87,15 @@ public class RateLimiter {
         return wait.isZero() ? shared.take("login:" + Sha256.hex(address), loginPerMinute) : wait;
     }
 
-    private Duration takeOther(HttpServletRequest request) {
+    private Duration takeOther(HttpServletRequest request, String path) {
         Optional<Long> userId = userIdOf(request);
         if (userId.isEmpty()) {
             return anonymous.take(ClientAddress.of(request, addressHeader));
         }
-        Duration wait = (READING.contains(request.getMethod()) ? reads : writes).take(userId.get().toString());
+        boolean reading = READING.contains(request.getMethod());
+        // A busy chat must not keep anybody from working, nor the other way round
+        TokenBuckets buckets = path.startsWith(CHAT) ? reading ? chatReads : chatWrites : reading ? reads : writes;
+        Duration wait = buckets.take(userId.get().toString());
         if (!wait.isZero()) {
             MDC.put(RequestLoggingFilter.USER_ID, userId.get().toString());
         }
