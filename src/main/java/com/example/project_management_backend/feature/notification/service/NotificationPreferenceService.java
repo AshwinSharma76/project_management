@@ -9,6 +9,9 @@ import java.util.Map;
 
 public interface NotificationPreferenceService {
 
+    /** How many days before the due date a user is reminded who has not decided. */
+    int USUAL_REMINDER_DAYS = 1;
+
     PreferencesResponse mine();
 
     PreferencesResponse changeMine(PreferencesRequest request);

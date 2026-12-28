@@ -1,5 +1,6 @@
 package com.example.project_management_backend.feature.notification.service.impl;
 
+import com.example.project_management_backend.common.exception.BadRequestException;
 import com.example.project_management_backend.common.mail.MailService;
 import com.example.project_management_backend.common.security.CurrentActorProvider;
 import com.example.project_management_backend.feature.notification.dto.ChannelPreference;
@@ -12,6 +13,7 @@ import com.example.project_management_backend.feature.notification.service.Notif
 import java.util.Collection;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
@@ -32,20 +34,29 @@ public class NotificationPreferenceServiceImpl implements NotificationPreference
     @Override
     @Transactional(readOnly = true)
     public PreferencesResponse mine() {
-        return response(byType(currentActorProvider.current().userId()));
+        Long userId = currentActorProvider.current().userId();
+        return response(userId, byType(userId));
     }
 
     @Override
     public PreferencesResponse changeMine(PreferencesRequest request) {
+        if (request.preferences() == null && request.taskReminderDays() == null) {
+            throw new BadRequestException("Send preferences or taskReminderDays");
+        }
         Long userId = currentActorProvider.current().userId();
+        List<ChannelPreference> changes = request.preferences() == null ? List.of() : request.preferences();
         Map<NotificationType, NotificationPreference> stored = byType(userId);
-        for (ChannelPreference wanted : request.preferences()) {
+        for (ChannelPreference wanted : changes) {
             stored.computeIfAbsent(wanted.type(), type -> new NotificationPreference(userId, type))
                     .change(wanted.inApp(), wanted.email());
         }
         preferenceRepository.saveAllAndFlush(stored.values());
-        log.info("Notification preferences changed: userId={}, types={}", userId, request.preferences().size());
-        return response(stored);
+        if (request.taskReminderDays() != null) {
+            preferenceRepository.saveReminderDays(userId, request.taskReminderDays());
+        }
+        log.info("Notification preferences changed: userId={}, types={}, taskReminderDays={}",
+                userId, changes.size(), request.taskReminderDays());
+        return response(userId, stored);
     }
 
     @Override
@@ -64,8 +75,9 @@ public class NotificationPreferenceServiceImpl implements NotificationPreference
         return byType;
     }
 
-    private PreferencesResponse response(Map<NotificationType, NotificationPreference> stored) {
-        return new PreferencesResponse(mailService.isConfigured(), Stream.of(NotificationType.values())
+    private PreferencesResponse response(Long userId, Map<NotificationType, NotificationPreference> stored) {
+        return new PreferencesResponse(mailService.isConfigured(),
+                preferenceRepository.findReminderDays(userId).orElse(USUAL_REMINDER_DAYS), Stream.of(NotificationType.values())
                 .map(type -> channel(type, stored.get(type))).toList());
     }
 

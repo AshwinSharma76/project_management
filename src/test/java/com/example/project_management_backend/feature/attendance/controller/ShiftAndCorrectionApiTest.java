@@ -2,8 +2,6 @@ package com.example.project_management_backend.feature.attendance.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -29,6 +27,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,7 +42,6 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
@@ -85,7 +83,7 @@ class ShiftAndCorrectionApiTest {
                 .at("/data/id").asLong();
     }
 
-    @MockitoSpyBean AttendanceRules rules;
+    @Autowired AttendanceRules rules;
     @Autowired AttendanceRepository attendance;
     @Autowired ShiftRepository shifts;
     @Autowired HolidayRepository holidays;
@@ -113,10 +111,14 @@ class ShiftAndCorrectionApiTest {
         return date.atTime(LocalTime.parse(time)).atZone(zone).toInstant();
     }
 
+    private static void leave(Attendance day, Instant out) {
+        day.correct(day.getCheckInAt(), out, day.getBreaks(), null);
+    }
+
     /** @return late minutes and overtime minutes */
     private List<Integer> result(LocalDate date, String in, Instant out) {
         Attendance day = rules.newDay(member, date, at(date, in), WorkMode.OFFICE);
-        day.checkOut(out);
+        leave(day, out);
         rules.calculate(day);
         return List.of(day.getLateMinutes(), day.getOvertimeMinutes());
     }
@@ -135,17 +137,6 @@ class ShiftAndCorrectionApiTest {
     }
 
     @Test
-    void aBreakAfterMidnightBelongsToTheDayBefore() {
-        LocalDate next = DAY.plusDays(1);
-        Attendance day = rules.newDay(member, DAY, at(DAY, "09:00"), WorkMode.OFFICE);
-        day.checkOut(at(next, "00:10"));
-        attendance.saveAndFlush(day);
-        assertThat(rules.workDate(member, at(next, "00:40"))).isEqualTo(DAY);
-        assertThat(rules.workDate(member, at(next, "04:20"))).isEqualTo(next);
-        assertThat(rules.workDate(member, at(next, "08:55"))).isEqualTo(next);
-    }
-
-    @Test
     void theBreakOfTheShiftIsNeitherWorkNorMissing() {
         assertThat(overtime("18:00")).isZero(); // did not check out for lunch
         assertThat(overtime("18:00", "13:00", "14:00")).isZero();
@@ -158,11 +149,11 @@ class ShiftAndCorrectionApiTest {
     private int overtime(String out, String... breaks) {
         member.getShift().update("Zq Day", LocalTime.of(9, 0), LocalTime.of(18, 0), 10, 60);
         Attendance day = rules.newDay(member, DAY, at(DAY, "09:00"), WorkMode.OFFICE);
+        List<WorkBreak> away = new ArrayList<>();
         for (int i = 0; i < breaks.length; i += 2) {
-            day.checkOut(at(DAY, breaks[i]));
-            day.resume(at(DAY, breaks[i + 1]));
+            away.add(new WorkBreak(at(DAY, breaks[i]), at(DAY, breaks[i + 1])));
         }
-        day.checkOut(at(DAY, out));
+        day.correct(day.getCheckInAt(), at(DAY, out), away, null);
         rules.calculate(day);
         return day.getOvertimeMinutes();
     }
@@ -191,7 +182,7 @@ class ShiftAndCorrectionApiTest {
     @Test
     void aHolidayThatIsAddedLaterChangesTheDay() throws Exception {
         Attendance day = rules.newDay(member, DAY, at(DAY, "11:00"), WorkMode.OFFICE);
-        day.checkOut(at(DAY, "13:00"));
+        leave(day, at(DAY, "13:00"));
         rules.calculate(day);
         attendance.saveAndFlush(day);
         assertThat(late(DAY)).isEqualTo(120);
@@ -220,7 +211,7 @@ class ShiftAndCorrectionApiTest {
         long id = created(send("POST", CORRECTIONS, "date", date.toString(), "checkInAt", midnight.toString(),
                 "reason", "x"));
         Instant out = midnight.plusSeconds(60);
-        day.checkOut(out);
+        leave(day, out);
         attendance.saveAndFlush(day);
         actAs(manager, "ATTENDANCE_APPROVE");
         send("PATCH", CORRECTIONS + "/" + id + "/approve").andExpect(status().isOk());
@@ -229,30 +220,10 @@ class ShiftAndCorrectionApiTest {
     }
 
     @Test
-    void comingBackFromABreakAfterTheRequestIsKept() throws Exception {
-        LocalDate date = LocalDate.now(zone);
-        Instant midnight = at(date, "00:00");
-        Attendance day = rules.newDay(member, date, midnight.plusSeconds(20), WorkMode.OFFICE);
-        day.checkOut(midnight.plusSeconds(40));
-        attendance.saveAndFlush(day);
-        long id = created(send("POST", CORRECTIONS, "date", date.toString(), "checkInAt", midnight.toString(),
-                "reason", "x"));
-        Thread.sleep(20);
-        Instant back = Instant.now();
-        day.resume(back);
-        attendance.saveAndFlush(day);
-        actAs(manager, "ATTENDANCE_APPROVE");
-        send("PATCH", CORRECTIONS + "/" + id + "/approve").andExpect(status().isOk());
-        assertThat(day.getCheckInAt()).isEqualTo(midnight);
-        assertThat(day.getCheckOutAt()).isNull();
-        assertThat(day.getBreaks()).containsExactly(new WorkBreak(midnight.plusSeconds(40), back));
-    }
-
-    @Test
     void aForgottenBreakIsAddedByACorrection() throws Exception {
         LocalDate date = LocalDate.now(zone).minusDays(2);
         Attendance day = rules.newDay(member, date, at(date, "09:00"), WorkMode.OFFICE);
-        day.checkOut(at(date, "18:00"));
+        leave(day, at(date, "18:00"));
         attendance.saveAndFlush(day);
         send("POST", CORRECTIONS, "date", date.toString(), "breaks", List.of(), "reason", "x")
                 .andExpect(status().isBadRequest()); // nothing changes
@@ -271,58 +242,20 @@ class ShiftAndCorrectionApiTest {
     void aNightShiftBelongsToTheDayItStarts() {
         member.changeShift(shifts.saveAndFlush(new Shift("Zq Night", LocalTime.of(22, 0), LocalTime.of(6, 0), 0, 0)));
         LocalDate next = DAY.plusDays(1);
-        assertThat(rules.workDate(member, at(DAY, "21:50"))).isEqualTo(DAY);
-        assertThat(rules.workDate(member, at(next, "00:30"))).isEqualTo(DAY);
-        assertThat(rules.workDate(member, at(next, "06:30"))).isEqualTo(next);
         Attendance day = rules.newDay(member, DAY, at(next, "00:30"), WorkMode.OFFICE);
         rules.requireValidTimes(day, at(next, "00:30"), at(next, "06:00"));
         rules.calculate(day);
         assertThat(day.getLateMinutes()).isEqualTo(150);
-        attendance.saveAndFlush(day);
-        assertThat(rules.workDate(member, at(next, "05:00"))).isEqualTo(DAY); // back from a break
-        day.checkOut(at(next, "05:30"));
-        attendance.saveAndFlush(day);
-        assertThat(rules.workDate(member, at(next, "06:30"))).isEqualTo(DAY);
-        assertThat(rules.workDate(member, at(next, "10:00"))).isEqualTo(next);
     }
 
     @Test
     void aShiftAtMidnightCanStartTheEveningBefore() {
         member.changeShift(shifts.saveAndFlush(new Shift("Zq Midnight", LocalTime.of(0, 0), LocalTime.of(8, 0), 0, 0)));
         LocalDate next = DAY.plusDays(1);
-        assertThat(rules.workDate(member, at(DAY, "07:00"))).isEqualTo(DAY);
-        assertThat(rules.workDate(member, at(DAY, "19:00"))).isEqualTo(DAY);
-        assertThat(rules.workDate(member, at(DAY, "23:50"))).isEqualTo(next);
         Attendance day = rules.newDay(member, next, at(DAY, "23:50"), WorkMode.OFFICE);
         rules.requireValidTimes(day, at(DAY, "23:50"), at(next, "08:00"));
         rules.calculate(day);
         assertThat(day.getLateMinutes()).isZero();
-    }
-
-    @Test
-    void beforeAShiftAtMidnightTodayIsAlreadyTheNextDay() throws Exception {
-        LocalDate date = LocalDate.now(zone);
-        Attendance finished = rules.newDay(member, date, Instant.now().minusSeconds(60), WorkMode.OFFICE);
-        finished.checkOut(Instant.now());
-        attendance.saveAndFlush(finished);
-        send("GET", "/attendance/today").andExpect(jsonPath("$.data.date").value(date.toString()));
-
-        doReturn(date.plusDays(1)).when(rules).workDate(any(), any());
-        send("GET", "/attendance/today").andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
-        send("POST", "/attendance/check-in").andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.date").value(date.plusDays(1).toString()));
-    }
-
-    @Test
-    void checksInFromHome() throws Exception {
-        send("POST", "/attendance/check-in", "workMode", "HOME").andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.workMode").value("HOME"))
-                .andExpect(jsonPath("$.data.shift.name").value("Zq Day"));
-        send("GET", "/attendance/my").andExpect(jsonPath("$.data.daysFromHome").value(1));
-        actAs(manager, "ATTENDANCE_VIEW");
-        String url = "/attendance?userId=" + member.getId() + "&workMode=";
-        send("GET", url + "HOME").andExpect(jsonPath("$.data.totalItems").value(1));
-        send("GET", url + "OFFICE").andExpect(jsonPath("$.data.totalItems").value(0));
     }
 
     @Test
@@ -348,6 +281,17 @@ class ShiftAndCorrectionApiTest {
         send("PATCH", "/shifts/" + id + "/status", "active", false).andExpect(status().isConflict());
         send("PATCH", "/shifts/" + member.getShift().getId() + "/status", "active", false)
                 .andExpect(status().isConflict());
+        String shift = "/shifts/" + id;
+        send("PUT", shift, "name", "Zq Late", "startTime", "14:00", "endTime", "23:00", "graceMinutes", 5)
+                .andExpect(jsonPath("$.data.halfDayBefore").value("21:00:00"));
+        send("PUT", shift, "name", "Zq Late", "startTime", "14:00", "endTime", "16:00", "graceMinutes", 5,
+                "breakMinutes", 0).andExpect(jsonPath("$.data.halfDayBefore").value("15:00:00"));
+        for (String wrong : List.of("14:00", "23:01", "13:00")) {
+            send("PUT", shift, "name", "Zq Late", "startTime", "14:00", "endTime", "23:00", "graceMinutes", 5,
+                    "halfDayBefore", wrong).andExpect(status().isBadRequest());
+        }
+        send("PUT", shift, "name", "Zq Late", "startTime", "22:00", "endTime", "06:00", "graceMinutes", 5,
+                "halfDayBefore", "02:00").andExpect(jsonPath("$.data.halfDayBefore").value("02:00:00"));
         send("GET", "/shifts?search=zq").andExpect(jsonPath("$.data.items[*].name", contains("Zq Day", "Zq Late")));
     }
 

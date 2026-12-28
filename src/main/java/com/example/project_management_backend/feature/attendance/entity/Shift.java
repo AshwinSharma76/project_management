@@ -6,6 +6,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -46,6 +47,10 @@ public class Shift {
     @Column(nullable = false)
     private int breakMinutes;
 
+    /** Null for the usual time, see {@link #halfDayBefore()}. */
+    @Getter(AccessLevel.NONE)
+    private LocalTime halfDayBefore;
+
     /** For users without a shift of their own. There is only one. */
     @Column(nullable = false)
     private boolean defaultShift;
@@ -73,6 +78,29 @@ public class Shift {
         this.breakMinutes = breakMinutes;
     }
 
+    /** @param time leaving earlier makes it half a day; null for two hours before the end */
+    public void setHalfDayBefore(LocalTime time) {
+        this.halfDayBefore = time;
+    }
+
+    /** Usually two hours before the end, but never in the first half of a short shift. */
+    public LocalTime halfDayBefore() {
+        if (halfDayBefore != null) {
+            return halfDayBefore;
+        }
+        long minutes = sinceStart(endTime).toMinutes();
+        return startTime.plusMinutes(Math.max(minutes - 120, minutes / 2));
+    }
+
+    public boolean contains(LocalTime time) {
+        return !time.equals(startTime) && sinceStart(time).compareTo(sinceStart(endTime)) <= 0;
+    }
+
+    private Duration sinceStart(LocalTime time) {
+        Duration length = Duration.between(startTime, time);
+        return length.isNegative() ? length.plusDays(1) : length;
+    }
+
     public void setActive(boolean active) {
         this.active = active;
     }
@@ -83,6 +111,11 @@ public class Shift {
 
     public Instant endAt(LocalDate date, ZoneId zone) {
         return (endsNextDay() ? date.plusDays(1) : date).atTime(endTime).atZone(zone).toInstant();
+    }
+
+    public Instant halfDayBeforeAt(LocalDate date, ZoneId zone) {
+        LocalTime time = halfDayBefore();
+        return (time.isBefore(startTime) ? date.plusDays(1) : date).atTime(time).atZone(zone).toInstant();
     }
 
     public boolean endsNextDay() {

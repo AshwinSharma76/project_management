@@ -85,10 +85,10 @@ class RateLimitTest {
         from("203.0.113.1", get("/api/v1/auth/me").header("Authorization", second)).andExpect(status().isOk());
 
         for (int i = 0; i < 2; i++) {
-            from("203.0.113.1", post("/api/v1/attendance/check-out").header("Authorization", first))
-                    .andExpect(status().isConflict());
+            from("203.0.113.1", post("/api/v1/attendance/corrections").header("Authorization", first))
+                    .andExpect(status().isBadRequest());
         }
-        refused(from("203.0.113.1", post("/api/v1/attendance/check-out").header("Authorization", first)));
+        refused(from("203.0.113.1", post("/api/v1/attendance/corrections").header("Authorization", first)));
     }
 
     @Test
@@ -120,7 +120,7 @@ class RateLimitTest {
     @Test
     void theBrowserMayReadWhenToTryAgain() throws Exception {
         from("203.0.113.6", get("/api/v1/heartbeat").header("Origin", "https://any.example.com"))
-                .andExpect(header().string("Access-Control-Expose-Headers", "X-Request-Id, Retry-After"));
+                .andExpect(header().string("Access-Control-Expose-Headers", "X-Request-Id, Retry-After, Content-Disposition"));
     }
 
     @Test

@@ -8,6 +8,7 @@ import com.example.project_management_backend.common.mail.EmailOutbox;
 import com.example.project_management_backend.common.mail.MailService;
 import com.example.project_management_backend.common.security.Actor;
 import com.example.project_management_backend.common.security.CurrentActorProvider;
+import com.example.project_management_backend.common.security.PermissionCode;
 import com.example.project_management_backend.common.util.SortFields;
 import com.example.project_management_backend.feature.attendance.entity.AttendanceCorrection;
 import com.example.project_management_backend.feature.comment.entity.TaskComment;
@@ -23,14 +24,19 @@ import com.example.project_management_backend.feature.notification.repository.No
 import com.example.project_management_backend.feature.notification.service.NotificationPreferenceService;
 import com.example.project_management_backend.feature.notification.service.NotificationService;
 import com.example.project_management_backend.feature.project.entity.Project;
+import com.example.project_management_backend.feature.project.repository.ProjectMemberRepository;
 import com.example.project_management_backend.feature.project.service.ProjectAccess;
 import com.example.project_management_backend.feature.task.entity.Task;
 import com.example.project_management_backend.feature.user.entity.User;
 import com.example.project_management_backend.feature.user.repository.UserRepository;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -47,13 +53,14 @@ public class NotificationServiceImpl implements NotificationService {
     private static final SortFields SORT = new SortFields("createdAt,desc", "n.id")
             .value("createdAt", "n.createdAt").text("actor", "x.fullName");
     private static final int MAX_SUBJECT = 200;
-    /** In an email about several tasks. */
-    private static final int MAX_LISTED_TASKS = 50;
+    /** For the tasks in an email; the outbox takes 5000 characters in all. */
+    private static final int MAX_LIST = 4000;
     private static final String FOOTER =
             "\n\nYou can choose which emails you get in your notification settings.\n";
 
     private final NotificationRepository notificationRepository;
     private final UserRepository userRepository;
+    private final ProjectMemberRepository memberRepository;
     private final NotificationPreferenceService preferenceService;
     private final MailService mailService;
     private final EmailOutbox emailOutbox;
@@ -74,14 +81,10 @@ public class NotificationServiceImpl implements NotificationService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void tasksHandedOver(Actor actor, User assignee, List<Task> tasks) {
         User by = userRepository.findById(actor.userId()).orElseThrow();
-        String titles = tasks.stream().limit(MAX_LISTED_TASKS)
-                .map(t -> "- " + t.getTitle() + " (" + t.getProject().getName() + ")")
-                .collect(Collectors.joining("\n"));
-        int more = tasks.size() - MAX_LISTED_TASKS;
         deliverAll(List.of(assignee), by, NotificationType.TASK_ASSIGNED,
                 user -> tasks.stream().map(t -> new Notification(user, NotificationType.TASK_ASSIGNED, t, by)).toList(),
                 by.getFullName() + " handed over tasks to you: " + tasks.size(),
-                titles + (more > 0 ? "\nand " + more + " more" : ""));
+                list(tasks, t -> t.getTitle() + " (" + t.getProject().getName() + ")"));
     }
 
     @Override
@@ -92,6 +95,63 @@ public class NotificationServiceImpl implements NotificationService {
                     user -> new Notification(user, NotificationType.TASK_DUE_SOON, task, null),
                     "Due on " + task.getDueDate() + ": " + task.getTitle(), describe(task));
         }
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void tasksOverdue(List<Task> tasks) {
+        Map<Long, User> managers = userRepository.findWithRoleByIdIn(tasks.stream()
+                        .map(t -> t.getAssignee().getManager()).filter(Objects::nonNull).map(User::getId).distinct()
+                        .toList()).stream().collect(Collectors.toMap(User::getId, Function.identity()));
+        Map<Long, List<Task>> own = new LinkedHashMap<>();
+        Map<Long, List<Task>> team = new LinkedHashMap<>();
+        Map<Long, User> receivers = new HashMap<>();
+        for (Task task : tasks) {
+            User assignee = task.getAssignee();
+            receivers.put(assignee.getId(), assignee);
+            own.computeIfAbsent(assignee.getId(), id -> new ArrayList<>()).add(task);
+            User manager = assignee.getManager() == null ? null : managers.get(assignee.getManager().getId());
+            User responsible = manager != null && canOpen(manager, task) ? manager : task.getProject().getOwner();
+            if (!responsible.getId().equals(assignee.getId())) {
+                receivers.put(responsible.getId(), responsible);
+                team.computeIfAbsent(responsible.getId(), id -> new ArrayList<>()).add(task);
+            }
+        }
+        own.forEach((id, late) -> overdue(receivers.get(id), late, NotificationType.TASK_OVERDUE, "Your task is late: ",
+                "Your tasks are late: "));
+        team.forEach((id, late) -> overdue(receivers.get(id), late, NotificationType.TEAM_TASK_OVERDUE,
+                "A task of your team is late: ", "Tasks of your team are late: "));
+    }
+
+    private void overdue(User receiver, List<Task> tasks, NotificationType type, String one, String several) {
+        deliverAll(List.of(receiver), null, type,
+                user -> tasks.stream().map(t -> new Notification(user, type, t, null)).toList(),
+                tasks.size() == 1 ? one + tasks.get(0).getTitle() : several + tasks.size(),
+                list(tasks, t -> t.getTitle() + " (" + t.getProject().getName() + "), due " + t.getDueDate()
+                        + (type == NotificationType.TASK_OVERDUE ? "" : ", " + t.getAssignee().getFullName())));
+    }
+
+    /** @param user with role and permissions */
+    private boolean canOpen(User user, Task task) {
+        if (!user.canSignIn()) {
+            return false;
+        }
+        Actor actor = Actor.from(user);
+        return actor.permissions().contains(PermissionCode.TASK_VIEW)
+                && (ProjectAccess.canManage(task.getProject(), actor)
+                        || memberRepository.existsByProjectIdAndUserId(task.getProject().getId(), user.getId()));
+    }
+
+    private static String list(List<Task> tasks, Function<Task, String> line) {
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < tasks.size(); i++) {
+            String next = "- " + line.apply(tasks.get(i)) + "\n";
+            if (text.length() + next.length() > MAX_LIST) {
+                return text + "and " + (tasks.size() - i) + " more";
+            }
+            text.append(next);
+        }
+        return text.toString().stripTrailing();
     }
 
     @Override

@@ -31,7 +31,6 @@ import com.example.project_management_backend.feature.user.entity.User;
 import com.example.project_management_backend.feature.user.repository.UserRepository;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Predicate;
@@ -84,8 +83,9 @@ public class AttendanceCorrectionServiceImpl implements AttendanceCorrectionServ
         if (request.date().isAfter(today) || request.date().isBefore(today.minusDays(daysBack))) {
             throw new BadRequestException("The date must be within the last " + daysBack + " days");
         }
+        // A day that is marked as absent counts as not recorded: its old times may be the ones the user asks for
         Attendance recorded = attendanceRepository.findByUserIdAndWorkDate(user.getId(), request.date())
-                .orElse(null);
+                .filter(Attendance::isWorked).orElse(null);
         AttendanceCorrection correction = plan(user, request, recorded);
         if (correctionRepository.existsByUserIdAndWorkDateAndStatus(user.getId(), request.date(),
                 CorrectionStatus.PENDING)) {
@@ -190,21 +190,14 @@ public class AttendanceCorrectionServiceImpl implements AttendanceCorrectionServ
     private void apply(AttendanceCorrection c, User decider) {
         Attendance day = attendanceRepository.findAndLockDay(c.getUser().getId(), c.getWorkDate())
                 .orElseGet(() -> rules.newDay(c.getUser(), c.getWorkDate(), c.getCheckInAt(), c.getWorkMode()));
-        // The user may have checked out or come back from a break after asking
-        List<WorkBreak> breaks = new ArrayList<>(c.getBreaks());
-        List<WorkBreak> later = day.getBreaks().stream().filter(b -> b.endAt().isAfter(c.getCreatedAt())).toList();
+        // The check-out may have been written after the user asked
         Instant out = c.getCheckOutAt();
-        if (!later.isEmpty()) {
-            breaks.addAll(later);
-            if (out != null) {
-                breaks.set(c.getBreaks().size(), new WorkBreak(out, later.get(0).endAt()));
-            }
-            out = day.getCheckOutAt();
-        } else if (out == null && day.getCheckOutAt() != null && day.getCheckOutAt().isAfter(c.getCheckInAt())) {
+        if (out == null && day.getCheckOutAt() != null && day.getCheckOutAt().isAfter(c.getCheckInAt())) {
             out = day.getCheckOutAt();
         }
-        day.correct(c.getCheckInAt(), out, AttendanceRules.inside(breaks, c.getCheckInAt(), out), decider);
+        day.correct(c.getCheckInAt(), out, AttendanceRules.inside(c.getBreaks(), c.getCheckInAt(), out), decider);
         day.setWorkMode(c.getWorkMode());
+        rules.clearHalfDay(day);
         rules.calculate(day);
         attendanceRepository.saveAndFlush(day);
         livePublisher.publish(LiveEvent.of(LiveResource.ATTENDANCE, day.getId()).toUsers(c.getUser().getId())

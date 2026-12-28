@@ -20,7 +20,7 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
             + "and (t.id is null or :viewAll = true or p.owner.id = :userId "
             + "or exists (select m.id from ProjectMember m where m.project = p and m.user.id = :userId)) ";
 
-    @EntityGraph(attributePaths = {"actor", "task", "task.project", "leaveRequest", "leaveRequest.leaveType",
+    @EntityGraph(attributePaths = {"actor", "task", "task.project", "task.assignee", "leaveRequest", "leaveRequest.leaveType",
             "attendanceCorrection"})
     @Query("select n " + MINE + "and (:unreadOnly = false or n.readAt is null) and (:type is null or n.type = :type) "
             + "and (lower(x.fullName) like :pattern escape '!' or lower(t.title) like :pattern escape '!' "
