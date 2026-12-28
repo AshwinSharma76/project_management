@@ -1,5 +1,6 @@
 package com.example.project_management_backend.feature.attendance.entity;
 
+import com.example.project_management_backend.feature.attendance.enums.DayStatus;
 import com.example.project_management_backend.feature.attendance.enums.WorkMode;
 import com.example.project_management_backend.feature.user.entity.User;
 import jakarta.persistence.CollectionTable;
@@ -27,7 +28,7 @@ import lombok.NoArgsConstructor;
 import org.hibernate.annotations.BatchSize;
 import org.hibernate.annotations.DynamicUpdate;
 
-/** One working day of one user. */
+/** What is recorded about one day of one user. Days without an entry follow from the calendar and approved leave. */
 @Entity
 @DynamicUpdate // saves only changed columns, so simultaneous changes do not undo each other
 @Table(name = "attendance")
@@ -47,11 +48,23 @@ public class Attendance {
     @Column(nullable = false, updatable = false)
     private LocalDate workDate;
 
-    /** The first check-in of the day. */
-    @Column(nullable = false)
+    /**
+     * Written by hand instead of following from the times: HALF_DAY, ABSENT, LEAVE or HOLIDAY. Null when the user
+     * worked and the times decide.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(length = 20)
+    private DayStatus mark;
+
+    /** The mark, or what follows from the times and approved leave. */
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private DayStatus status = DayStatus.PRESENT;
+
+    /** The first check-in of the day; null when it is not known. A day that is marked as absent keeps its times. */
     private Instant checkInAt;
 
-    /** The last check-out; null while the user is working. */
+    /** The last check-out; null when it is not known. */
     private Instant checkOutAt;
 
     @ElementCollection
@@ -71,6 +84,9 @@ public class Attendance {
     private Instant shiftStartAt;
 
     private Instant shiftEndAt;
+
+    /** Leaving earlier makes it half a day; null for days recorded before there was this rule. */
+    private Instant halfDayBeforeAt;
 
     @Column(nullable = false)
     private int graceMinutes;
@@ -96,6 +112,7 @@ public class Attendance {
     @JoinColumn(name = "corrected_by")
     private User correctedBy;
 
+    /** @param checkInAt may be null */
     public Attendance(User user, LocalDate workDate, Instant checkInAt) {
         this.user = user;
         this.workDate = workDate;
@@ -110,37 +127,53 @@ public class Attendance {
         this.dayOff = dayOff;
     }
 
-    public void plan(String shiftName, Instant shiftStartAt, Instant shiftEndAt, int graceMinutes,
-            int plannedBreakMinutes) {
+    public void plan(String shiftName, Instant shiftStartAt, Instant shiftEndAt, Instant halfDayBeforeAt,
+            int graceMinutes, int plannedBreakMinutes) {
         this.shiftName = shiftName;
         this.shiftStartAt = shiftStartAt;
         this.shiftEndAt = shiftEndAt;
+        this.halfDayBeforeAt = halfDayBeforeAt;
         this.graceMinutes = graceMinutes;
         this.plannedBreakMinutes = plannedBreakMinutes;
     }
 
-    public void setResult(int lateMinutes, int overtimeMinutes) {
+    public boolean isWorked() {
+        return mark == null || mark.isWorked();
+    }
+
+    /**
+     * What somebody wrote about the day. Half a day that follows from the times stays that way, so that it becomes a
+     * whole day when the times are corrected.
+     */
+    public void mark(DayStatus wanted) {
+        boolean fromTimes = wanted == DayStatus.PRESENT
+                || wanted == DayStatus.HALF_DAY && mark == null && status == DayStatus.HALF_DAY;
+        this.mark = fromTimes ? null : wanted;
+    }
+
+    public void setHalfDayBeforeAt(Instant time) {
+        this.halfDayBeforeAt = time;
+    }
+
+    public void setCorrectedBy(User correctedBy) {
+        this.correctedBy = correctedBy;
+    }
+
+    public void setResult(DayStatus status, int lateMinutes, int overtimeMinutes) {
+        this.status = status;
         this.lateMinutes = lateMinutes;
         this.overtimeMinutes = overtimeMinutes;
-    }
-
-    public void checkOut(Instant time) {
-        this.checkOutAt = time;
-    }
-
-    /** Back at work: the time since the last check-out was a break. */
-    public void resume(Instant time) {
-        if (checkOutAt.isBefore(time)) {
-            breaks.add(new WorkBreak(checkOutAt, time));
-        }
-        this.checkOutAt = null;
     }
 
     public Duration breakTime() {
         return breaks.stream().map(WorkBreak::length).reduce(Duration.ZERO, Duration::plus);
     }
 
+    /** The user worked at these times, also when the day was marked as absent before. */
     public void correct(Instant checkInAt, Instant checkOutAt, List<WorkBreak> breaks, User correctedBy) {
+        if (!isWorked()) {
+            this.mark = null;
+        }
         this.checkInAt = checkInAt;
         this.checkOutAt = checkOutAt;
         if (!breaks.equals(this.breaks)) { // in this order: a list of Hibernate only equals itself

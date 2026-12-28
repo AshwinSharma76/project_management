@@ -43,4 +43,9 @@ public interface AttendanceCorrectionRepository extends JpaRepository<Attendance
     Page<AttendanceCorrection> findTeam(@Param("level") int level, @Param("all") boolean all,
             @Param("actorId") Long actorId, @Param("status") CorrectionStatus status, @Param("userId") Long userId,
             @Param("pattern") String pattern, Pageable pageable);
+
+    /** How many wait for the actor; the same rule as in the list of the team. */
+    @Query("select count(c) from AttendanceCorrection c join c.user u where u.role.level > :level "
+            + "and (:all = true or u.manager.id = :actorId) and c.status = PENDING")
+    long countPending(@Param("level") int level, @Param("all") boolean all, @Param("actorId") Long actorId);
 }

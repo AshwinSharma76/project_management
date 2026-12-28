@@ -2,6 +2,7 @@ package com.example.project_management_backend.feature.job.service.impl;
 
 import com.example.project_management_backend.common.mail.EmailDispatcher;
 import com.example.project_management_backend.feature.job.service.JobService;
+import com.example.project_management_backend.feature.notification.service.NotificationPreferenceService;
 import com.example.project_management_backend.feature.notification.service.NotificationService;
 import com.example.project_management_backend.feature.task.repository.TaskRepository;
 import java.time.LocalDate;
@@ -61,13 +62,21 @@ public class JobServiceImpl implements JobService {
             }
             List<Long> ids = jdbc.queryForList("update tasks t set reminded_for = t.due_date from projects p "
                     + "where p.id = t.project_id and not p.archived and t.status <> 'DONE' "
-                    + "and t.assignee_id is not null and t.due_date between ? and ? "
+                    + "and t.assignee_id is not null and t.due_date >= ? and t.due_date <= cast(? as date) + coalesce("
+                    + "(select s.task_reminder_days from notification_settings s where s.user_id = t.assignee_id), ?) "
                     + "and t.reminded_for is distinct from t.due_date returning t.id",
-                    Long.class, today, today.plusDays(1));
+                    Long.class, today, today, NotificationPreferenceService.USUAL_REMINDER_DAYS);
+            List<Long> late = jdbc.queryForList("update tasks t set overdue_told_for = t.due_date from projects p "
+                    + "where p.id = t.project_id and not p.archived and t.status <> 'DONE' "
+                    + "and t.assignee_id is not null and t.due_date < ? "
+                    + "and t.overdue_told_for is distinct from t.due_date returning t.id", Long.class, today);
             if (!ids.isEmpty()) {
                 notificationService.tasksDueSoon(taskRepository.findWithAssigneeByIdIn(ids));
             }
-            log.info("Task reminders sent: date={}, tasks={}", today, ids.size());
+            if (!late.isEmpty()) {
+                notificationService.tasksOverdue(taskRepository.findWithAssigneeByIdIn(late));
+            }
+            log.info("Task reminders sent: date={}, dueSoon={}, late={}", today, ids.size(), late.size());
         });
     }
 }

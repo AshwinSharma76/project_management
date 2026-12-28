@@ -37,3 +37,7 @@ databaseChangeLog:
       file: db/changelog/changes/018-permission-descriptions.sql
   - include:
       file: db/changelog/changes/019-rate-limits.sql
+  - include:
+      file: db/changelog/changes/020-attendance-sheet.sql
+  - include:
+      file: db/changelog/changes/021-task-alerts.sql

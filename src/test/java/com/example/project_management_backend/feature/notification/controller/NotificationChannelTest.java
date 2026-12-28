@@ -17,11 +17,13 @@ import com.example.project_management_backend.common.mail.MailService;
 import com.example.project_management_backend.common.security.Actor;
 import com.example.project_management_backend.common.security.CurrentActorProvider;
 import com.example.project_management_backend.feature.job.service.JobService;
+import com.example.project_management_backend.feature.permission.repository.PermissionRepository;
 import com.example.project_management_backend.feature.role.entity.Role;
 import com.example.project_management_backend.feature.role.repository.RoleRepository;
 import com.example.project_management_backend.feature.user.entity.User;
 import com.example.project_management_backend.feature.user.repository.UserRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.EntityManager;
 import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
@@ -83,6 +85,8 @@ class NotificationChannelTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired EmailDispatcher dispatcher;
     @Autowired JobService jobs;
+    @Autowired PermissionRepository permissionRepository;
+    @Autowired EntityManager entityManager;
 
     private static final String[] ALL = {"PROJECT_VIEW", "PROJECT_CREATE", "PROJECT_MEMBER_MANAGE", "TASK_VIEW",
         "TASK_CREATE", "TASK_STATUS"};
@@ -228,6 +232,105 @@ class NotificationChannelTest {
         jobs.sendReminders(today.plusDays(1));
         send("GET", "/notifications?type=TASK_DUE_SOON").andExpect(jsonPath("$.data.totalItems").value(2))
                 .andExpect(jsonPath("$.data.items[0].task.title").value("Later"));
+    }
+
+    @Test
+    void everyUserChoosesWhenToBeReminded() throws Exception {
+        LocalDate today = LocalDate.of(2090, 5, 10);
+        assign("In five days", today.plusDays(5));
+        assign("In six days", today.plusDays(6));
+        actAs(ravi, ALL);
+        send("GET", "/notifications/preferences").andExpect(jsonPath("$.data.taskReminderDays").value(1));
+        send("PUT", "/notifications/preferences", "taskReminderDays", 5).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.taskReminderDays").value(5))
+                .andExpect(jsonPath("$.data.preferences[0].inApp").value(true));
+        prefer(true, false); // keeps the days
+        send("GET", "/notifications/preferences").andExpect(jsonPath("$.data.taskReminderDays").value(5));
+        jobs.sendReminders(today);
+        send("GET", "/notifications?type=TASK_DUE_SOON").andExpect(jsonPath("$.data.totalItems").value(1))
+                .andExpect(jsonPath("$.data.items[0].task.title").value("In five days"));
+        send("PUT", "/notifications/preferences", "taskReminderDays", 0).andExpect(status().isOk());
+        jobs.sendReminders(today.plusDays(5)); // tomorrow is too early now
+        send("GET", "/notifications?type=TASK_DUE_SOON").andExpect(jsonPath("$.data.totalItems").value(1));
+        jobs.sendReminders(today.plusDays(6));
+        send("GET", "/notifications?type=TASK_DUE_SOON").andExpect(jsonPath("$.data.totalItems").value(2));
+        for (Object days : new Object[] {-1, 31, "x"}) {
+            send("PUT", "/notifications/preferences", "taskReminderDays", days).andExpect(status().isBadRequest());
+        }
+        send("PUT", "/notifications/preferences").andExpect(status().isBadRequest());
+        send("PUT", "/notifications/preferences", "preferences", List.of()).andExpect(status().isBadRequest());
+    }
+
+    private User managerOfRavi(String... permissions) {
+        Role role = new Role("Test Ch Manager", null, 35);
+        role.getPermissions().addAll(permissionRepository.findAll().stream()
+                .filter(p -> Set.of(permissions).contains(p.getCode())).toList());
+        User manager = user("manager", roles.saveAndFlush(role));
+        jdbc.update("update users set manager_id = ? where id = ?", manager.getId(), ravi.getId());
+        entityManager.flush();
+        entityManager.clear();
+        return manager;
+    }
+
+    private void expectAlerts(User user, String type, int count) throws Exception {
+        actAs(user, ALL);
+        send("GET", "/notifications?type=" + type).andExpect(jsonPath("$.data.totalItems").value(count));
+    }
+
+    @Test
+    void aLateTaskIsToldToTheAssigneeAndTheManagerOnce() throws Exception {
+        LocalDate today = LocalDate.of(2090, 5, 10);
+        long late = assign("Late", today.minusDays(1));
+        assign("Late too", today.minusDays(9));
+        assign("Due today", today);
+        long done = assign("Done", today.minusDays(1));
+        send("PATCH", "/tasks/" + done + "/status", "status", "DONE").andExpect(status().isOk());
+        User manager = managerOfRavi("TASK_VIEW");
+        actAs(owner, ALL);
+        send("POST", "/projects/" + project + "/members", "userIds", List.of(manager.getId()))
+                .andExpect(status().isOk());
+        jdbc.update("delete from email_outbox");
+        jobs.sendReminders(today);
+        expectAlerts(ravi, "TASK_OVERDUE", 2);
+        expectAlerts(ravi, "TEAM_TASK_OVERDUE", 0);
+        expectAlerts(owner, "TEAM_TASK_OVERDUE", 0);
+        expectAlerts(manager, "TASK_OVERDUE", 0);
+        expectAlerts(manager, "TEAM_TASK_OVERDUE", 2);
+        send("GET", "/notifications?type=TEAM_TASK_OVERDUE&search=ravi").andExpect(status().isOk());
+        send("GET", "/notifications").andExpect(jsonPath("$.data.items[0].actor").isEmpty())
+                .andExpect(jsonPath("$.data.items[0].task.assignee.id").value(ravi.getId()));
+        assertThat(jdbc.queryForList("select subject from email_outbox where subject like '%late%' order by id",
+                String.class)).containsExactly("Your tasks are late: 2", "Tasks of your team are late: 2");
+        assertThat(jdbc.queryForObject("select body from email_outbox where subject like 'Tasks of%'", String.class))
+                .contains("- Late (Zq), due 2090-05-09, Zq ravi");
+        jobs.sendReminders(today.plusDays(1)); // only the one that was due yesterday is new
+        expectAlerts(manager, "TEAM_TASK_OVERDUE", 3);
+        jdbc.update("update tasks set due_date = ? where id = ?", today.plusDays(1), late);
+        jobs.sendReminders(today.plusDays(2)); // a new due date that has passed as well
+        expectAlerts(manager, "TEAM_TASK_OVERDUE", 4);
+    }
+
+    @Test
+    void theOwnerHearsOfItWhenTheManagerCannotOpenTheProject() throws Exception {
+        LocalDate today = LocalDate.of(2090, 5, 10);
+        assign("Late", today.minusDays(1));
+        User manager = managerOfRavi("TASK_VIEW");
+        jobs.sendReminders(today);
+        expectAlerts(manager, "TEAM_TASK_OVERDUE", 0);
+        expectAlerts(owner, "TEAM_TASK_OVERDUE", 1);
+        expectAlerts(ravi, "TASK_OVERDUE", 1);
+    }
+
+    @Test
+    void manyLateTasksWithLongTitlesFitIntoOneEmail() throws Exception {
+        LocalDate today = LocalDate.of(2090, 5, 10);
+        for (int i = 0; i < 40; i++) {
+            assign("x".repeat(198) + i, today.minusDays(1));
+        }
+        jdbc.update("delete from email_outbox");
+        jobs.sendReminders(today);
+        assertThat(jdbc.queryForList("select body from email_outbox", String.class)).hasSize(2)
+                .allSatisfy(body -> assertThat(body).contains(" more"));
     }
 
     @Test

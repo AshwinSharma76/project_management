@@ -20,7 +20,7 @@ public class DashboardController {
 
     private final DashboardService dashboardService;
 
-    @Operation(summary = "Project and task counts for the current user. Leaves out archived projects.")
+    @Operation(summary = "Project and task counts, today's attendance and waiting approvals for the current user.")
     @GetMapping("/dashboard")
     public ApiResponse<DashboardResponse> overview() {
         return ApiResponse.success("Dashboard fetched", dashboardService.overview());

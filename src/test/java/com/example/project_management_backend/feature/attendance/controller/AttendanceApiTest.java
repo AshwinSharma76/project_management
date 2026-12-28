@@ -12,15 +12,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.example.project_management_backend.common.security.Actor;
 import com.example.project_management_backend.common.security.CurrentActorProvider;
 import com.example.project_management_backend.feature.attendance.entity.Attendance;
+import com.example.project_management_backend.feature.attendance.entity.WorkBreak;
 import com.example.project_management_backend.feature.attendance.repository.AttendanceRepository;
 import com.example.project_management_backend.feature.role.entity.Role;
 import com.example.project_management_backend.feature.role.repository.RoleRepository;
 import com.example.project_management_backend.feature.user.entity.User;
 import com.example.project_management_backend.feature.user.repository.UserRepository;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -85,7 +86,7 @@ class AttendanceApiTest {
     private Attendance day(User user, LocalDate date, String in, String out) {
         Attendance day = new Attendance(user, date, at(date, in));
         if (out != null) {
-            day.checkOut(at(date, out));
+            day.correct(at(date, in), at(date, out), List.of(), null);
         }
         return attendance.saveAndFlush(day);
     }
@@ -97,54 +98,13 @@ class AttendanceApiTest {
     }
 
     @Test
-    void aCheckInAfterACheckOutEndsABreak() throws Exception {
-        mvc.perform(get(URL + "/today")).andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
-        mvc.perform(post(URL + "/check-out")).andExpect(status().isConflict());
-        mvc.perform(post(URL + "/check-in")).andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.date").value(LocalDate.now(zone).toString()))
-                .andExpect(jsonPath("$.data.user.id").value(member.getId()))
-                .andExpect(jsonPath("$.data.workedMinutes").isEmpty());
-        mvc.perform(post(URL + "/check-in")).andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message").value("You are already checked in"));
-        mvc.perform(post(URL + "/check-out")).andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.workedMinutes").value(0));
-        mvc.perform(post(URL + "/check-out")).andExpect(status().isConflict());
-        mvc.perform(get(URL + "/today")).andExpect(jsonPath("$.data.checkOutAt").isNotEmpty())
-                .andExpect(jsonPath("$.data.breaks").isEmpty());
-        mvc.perform(post(URL + "/check-in")).andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.checkOutAt").isEmpty())
-                .andExpect(jsonPath("$.data.breaks", hasSize(1)));
-        mvc.perform(post(URL + "/check-in")).andExpect(status().isConflict());
-        mvc.perform(post(URL + "/check-out")).andExpect(status().isOk());
-        mvc.perform(post(URL + "/check-in")).andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.breaks", hasSize(2)));
-        mvc.perform(get(URL + "/my")).andExpect(jsonPath("$.data.daysPresent").value(1));
-    }
-
-    @Test
-    void breaksAreNotWorkingTime() throws Exception {
-        Instant now = Instant.now();
-        LocalDate yesterday = LocalDate.now(zone).minusDays(1);
-        Attendance day = new Attendance(member, yesterday, now.minus(Duration.ofHours(20)));
-        day.checkOut(now.minus(Duration.ofHours(17)));
-        day.resume(now.minus(Duration.ofHours(15))); // the check-in is long ago, the last one is not
-        attendance.saveAndFlush(day);
-        mvc.perform(post(URL + "/check-out")).andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.date").value(yesterday.toString()))
-                .andExpect(jsonPath("$.data.workedMinutes").value(18 * 60))
-                .andExpect(jsonPath("$.data.breakMinutes").value(120));
-        mvc.perform(get(URL + "/calendar").param("month", java.time.YearMonth.from(yesterday).toString()))
-                .andExpect(jsonPath("$.data.days[" + (yesterday.getDayOfMonth() - 1) + "].breakMinutes").value(120));
-        mvc.perform(get(URL + "/my").param("month", java.time.YearMonth.from(yesterday).toString()))
-                .andExpect(jsonPath("$.data.breakMinutes").value(120));
-    }
-
-    @Test
     void breaksCanBeCorrected() throws Exception {
-        Attendance day = day(member, past, "09:00", "12:00");
-        day.resume(at(past, "13:00"));
-        day.checkOut(at(past, "18:00"));
+        Attendance day = day(member, past, "09:00", "18:00");
+        day.correct(day.getCheckInAt(), day.getCheckOutAt(),
+                List.of(new WorkBreak(at(past, "12:00"), at(past, "13:00"))), null);
         attendance.saveAndFlush(day);
+        mvc.perform(get(URL + "/calendar").param("month", "2026-03").param("userId", member.getId().toString()))
+                .andExpect(jsonPath("$.data.days[9].breakMinutes").value(60));
         actAs(manager, MANAGE);
         correct(day, null, at(past, "19:00")).andExpect(jsonPath("$.data.breakMinutes").value(60))
                 .andExpect(jsonPath("$.data.workedMinutes").value(540));
@@ -171,24 +131,10 @@ class AttendanceApiTest {
     }
 
     @Test
-    void nightShiftEndsOnTheDayItStarted() throws Exception {
-        LocalDate yesterday = LocalDate.now(zone).minusDays(1);
-        attendance.saveAndFlush(new Attendance(member, yesterday, Instant.now().minus(Duration.ofHours(8))));
-        mvc.perform(get(URL + "/today")).andExpect(jsonPath("$.data.date").value(yesterday.toString()));
-        mvc.perform(post(URL + "/check-in")).andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message").value("Check out of your last shift first"));
-        mvc.perform(post(URL + "/check-out")).andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.date").value(yesterday.toString()))
-                .andExpect(jsonPath("$.data.workedMinutes").value(480));
-        mvc.perform(post(URL + "/check-in")).andExpect(status().isCreated());
-    }
-
-    @Test
-    void forgottenCheckOutDoesNotBlockTheNextDay() throws Exception {
-        attendance.saveAndFlush(new Attendance(member, LocalDate.now(zone).minusDays(1),
-                Instant.now().minus(Duration.ofHours(17))));
-        mvc.perform(post(URL + "/check-out")).andExpect(status().isConflict());
-        mvc.perform(post(URL + "/check-in")).andExpect(status().isCreated());
+    void usersNoLongerRecordTheirOwnTimes() throws Exception {
+        mvc.perform(post(URL + "/check-in")).andExpect(status().is4xxClientError());
+        mvc.perform(post(URL + "/check-out")).andExpect(status().is4xxClientError());
+        mvc.perform(get(URL + "/today")).andExpect(status().is4xxClientError());
     }
 
     @Test

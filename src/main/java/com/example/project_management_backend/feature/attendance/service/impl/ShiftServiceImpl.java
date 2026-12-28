@@ -32,7 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class ShiftServiceImpl implements ShiftService {
 
     private static final long NONE = -1;
-    /** A check-out is accepted up to 16 hours after the check-in. */
+    /** Nobody works longer than this in one go. */
     private static final Duration LONGEST = Duration.ofHours(16);
     private static final SortFields SORT = new SortFields("name", "s.id")
             .text("name", "s.name").value("startTime", "s.startTime").value("createdAt", "s.createdAt");
@@ -54,8 +54,10 @@ public class ShiftServiceImpl implements ShiftService {
         Actor actor = manager();
         int breakMinutes = Objects.requireNonNullElse(request.breakMinutes(), 0);
         requireValid(request, breakMinutes, NONE);
-        Shift shift = shiftRepository.saveAndFlush(new Shift(request.name(), request.startTime(), request.endTime(),
-                request.graceMinutes(), breakMinutes));
+        Shift shift = new Shift(request.name(), request.startTime(), request.endTime(), request.graceMinutes(),
+                breakMinutes);
+        setHalfDay(shift, request);
+        shiftRepository.saveAndFlush(shift);
         tell(shift.getId());
         log.info("Shift created: id={}, byUserId={}", shift.getId(), actor.userId());
         return ShiftResponse.from(shift);
@@ -68,6 +70,7 @@ public class ShiftServiceImpl implements ShiftService {
         int breakMinutes = Objects.requireNonNullElse(request.breakMinutes(), shift.getBreakMinutes());
         requireValid(request, breakMinutes, id);
         shift.update(request.name(), request.startTime(), request.endTime(), request.graceMinutes(), breakMinutes);
+        setHalfDay(shift, request);
         shiftRepository.saveAndFlush(shift);
         tell(id);
         log.info("Shift updated: id={}, byUserId={}", id, actor.userId());
@@ -117,6 +120,15 @@ public class ShiftServiceImpl implements ShiftService {
     private Shift find(Long id) {
         return shiftRepository.findById(id)
                 .orElseThrow(() -> new NotFoundException("Shift " + id + " was not found"));
+    }
+
+    private static void setHalfDay(Shift shift, ShiftRequest request) {
+        if (request.halfDayBefore() != null) {
+            shift.setHalfDayBefore(request.halfDayBefore());
+        }
+        if (!shift.contains(shift.halfDayBefore())) {
+            throw new BadRequestException("halfDayBefore must be after the start and not after the end of the shift");
+        }
     }
 
     private void requireValid(ShiftRequest request, int breakMinutes, long exceptId) {
