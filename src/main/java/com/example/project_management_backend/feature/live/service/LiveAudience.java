@@ -10,6 +10,7 @@ import com.example.project_management_backend.feature.project.service.ProjectAcc
 import com.example.project_management_backend.feature.user.entity.User;
 import com.example.project_management_backend.feature.user.repository.UserRepository;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -49,6 +50,20 @@ public class LiveAudience {
             }
         }
         return changes;
+    }
+
+    /** Leaves out users who cannot hear of any of the events. Chat messages, for example, name who they are for. */
+    static Set<Long> concerned(Set<Long> userIds, List<LiveEvent> events) {
+        Set<Long> named = new HashSet<>();
+        for (LiveEvent event : events) {
+            if (event.everyone() || event.projectId() != null || event.departmentId() != null
+                    || event.permission() != null) {
+                return userIds;
+            }
+            named.addAll(event.userIds());
+        }
+        named.retainAll(userIds);
+        return named;
     }
 
     private static boolean mayHear(Actor actor, User user, LiveEvent event, Set<Long> participants) {

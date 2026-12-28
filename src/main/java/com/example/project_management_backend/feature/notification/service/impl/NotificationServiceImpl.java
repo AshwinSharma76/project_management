@@ -11,6 +11,8 @@ import com.example.project_management_backend.common.security.CurrentActorProvid
 import com.example.project_management_backend.common.security.PermissionCode;
 import com.example.project_management_backend.common.util.SortFields;
 import com.example.project_management_backend.feature.attendance.entity.AttendanceCorrection;
+import com.example.project_management_backend.feature.chat.entity.ChatMessage;
+import com.example.project_management_backend.feature.chat.entity.ChatRoom;
 import com.example.project_management_backend.feature.comment.entity.TaskComment;
 import com.example.project_management_backend.feature.leave.entity.LeaveRequest;
 import com.example.project_management_backend.feature.live.dto.LiveEvent;
@@ -20,6 +22,7 @@ import com.example.project_management_backend.feature.notification.dto.ChannelPr
 import com.example.project_management_backend.feature.notification.dto.NotificationResponse;
 import com.example.project_management_backend.feature.notification.entity.Notification;
 import com.example.project_management_backend.feature.notification.enums.NotificationType;
+import com.example.project_management_backend.feature.notification.repository.ChatNotificationRepository;
 import com.example.project_management_backend.feature.notification.repository.NotificationRepository;
 import com.example.project_management_backend.feature.notification.service.NotificationPreferenceService;
 import com.example.project_management_backend.feature.notification.service.NotificationService;
@@ -55,10 +58,13 @@ public class NotificationServiceImpl implements NotificationService {
     private static final int MAX_SUBJECT = 200;
     /** For the tasks in an email; the outbox takes 5000 characters in all. */
     private static final int MAX_LIST = 4000;
+    /** Of one live event; a notification of the database holds 8000 bytes. */
+    private static final int MAX_RECEIVERS = 500;
     private static final String FOOTER =
             "\n\nYou can choose which emails you get in your notification settings.\n";
 
     private final NotificationRepository notificationRepository;
+    private final ChatNotificationRepository chatNotificationRepository;
     private final UserRepository userRepository;
     private final ProjectMemberRepository memberRepository;
     private final NotificationPreferenceService preferenceService;
@@ -241,16 +247,70 @@ public class NotificationServiceImpl implements NotificationService {
                 notificationRepository.saveAll(notifications.apply(receiver));
                 tell(receiver.getId());
             }
-            if (channel.email() && receiver.canSignIn() && mailService.isConfigured()) {
-                String line = subject.replaceAll("\\p{Cntrl}+", " ");
-                emailOutbox.add(receiver.getEmail(), line.substring(0, Math.min(line.length(), MAX_SUBJECT)),
-                        "Hello " + receiver.getFullName() + ",\n\n" + text + FOOTER);
-                emails = true;
-            }
+            emails |= channel.email() && queueEmail(receiver, subject, text);
         }
         if (emails) {
             emailDispatcher.sendAfterCommit();
         }
+    }
+
+    /** @return false when no email can be sent */
+    private boolean queueEmail(User receiver, String subject, String text) {
+        if (!receiver.canSignIn() || !mailService.isConfigured()) {
+            return false;
+        }
+        String line = subject.replaceAll("\\p{Cntrl}+", " ");
+        emailOutbox.add(receiver.getEmail(), line.substring(0, Math.min(line.length(), MAX_SUBJECT)),
+                "Hello " + receiver.getFullName() + ",\n\n" + text + FOOTER);
+        return true;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void chatMentioned(ChatMessage message, ChatRoom room, Set<Long> userIds) {
+        User author = message.getAuthor();
+        List<Long> receivers = userIds.stream().filter(id -> !id.equals(author.getId())).sorted().toList();
+        if (receivers.isEmpty()) {
+            return;
+        }
+        Map<Long, ChannelPreference> channels = preferenceService.channels(NotificationType.CHAT_MENTION, receivers);
+        List<Long> inApp = receivers.stream().filter(id -> channels.get(id).inApp()).toList();
+        if (!inApp.isEmpty()) {
+            chatNotificationRepository.add(inApp, room.getId(), message.getId(), author.getId());
+            tell(inApp);
+        }
+        List<Long> byEmail = receivers.stream().filter(id -> channels.get(id).email()).toList();
+        if (byEmail.isEmpty()) {
+            return;
+        }
+        // The message itself stays in the chat
+        String where = room.title() == null ? "" : " in " + room.title();
+        long queued = userRepository.findWithRoleByIdIn(byEmail).stream()
+                .filter(u -> queueEmail(u, author.getFullName() + " mentioned you" + where,
+                        author.getFullName() + " mentioned you in a chat" + (where.isEmpty() ? "" : ": " + room.title())
+                                + ".\nOpen the chat to read the message."))
+                .count();
+        if (queued > 0) {
+            emailDispatcher.sendAfterCommit();
+        }
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void chatRead(Long userId, Long roomId, long messageId) {
+        tellIfAny(userId, chatNotificationRepository.removeUpTo(userId, roomId, messageId));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void chatMentionRemoved(Long userId, Long messageId) {
+        tellIfAny(userId, chatNotificationRepository.remove(userId, messageId));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void chatMentionsRemoved(Long messageId, Set<Long> stillMentioned) {
+        tell(chatNotificationRepository.removeExcept(messageId, stillMentioned));
     }
 
     @Override
@@ -295,6 +355,13 @@ public class NotificationServiceImpl implements NotificationService {
     }
 
     private void tell(Long userId) {
-        livePublisher.publish(LiveEvent.of(LiveResource.NOTIFICATION, null).toUsers(userId));
+        tell(List.of(userId));
+    }
+
+    private void tell(List<Long> userIds) {
+        for (int i = 0; i < userIds.size(); i += MAX_RECEIVERS) {
+            livePublisher.publish(LiveEvent.of(LiveResource.NOTIFICATION, null).toUsers(
+                    userIds.subList(i, Math.min(userIds.size(), i + MAX_RECEIVERS)).toArray(Long[]::new)));
+        }
     }
 }

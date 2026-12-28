@@ -15,6 +15,8 @@ public enum NotificationType {
     /** The task of somebody who reports to you, or a task in your project, is late. Has no actor. */
     TEAM_TASK_OVERDUE(true),
     COMMENT_ADDED(false), COMMENT_REPLY(false), COMMENT_MENTION(true),
+    /** Disappears as soon as the message is read. */
+    CHAT_MENTION(false),
     LEAVE_REQUESTED(true), LEAVE_APPROVED(true), LEAVE_REJECTED(true), LEAVE_CANCELLED(true),
     CORRECTION_REQUESTED(true), CORRECTION_APPROVED(true), CORRECTION_REJECTED(true);
 

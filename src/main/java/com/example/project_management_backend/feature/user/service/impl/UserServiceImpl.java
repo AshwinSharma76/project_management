@@ -14,6 +14,7 @@ import com.example.project_management_backend.feature.attendance.repository.Shif
 import com.example.project_management_backend.feature.auth.repository.RefreshTokenRepository;
 import com.example.project_management_backend.feature.auth.service.LoginLockService;
 import com.example.project_management_backend.feature.auth.service.PasswordResetService;
+import com.example.project_management_backend.feature.chat.repository.ChatMemberRepository;
 import com.example.project_management_backend.feature.department.entity.Department;
 import com.example.project_management_backend.feature.department.repository.DepartmentRepository;
 import com.example.project_management_backend.feature.live.dto.LiveEvent;
@@ -58,6 +59,7 @@ public class UserServiceImpl implements UserService {
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
     private final RefreshTokenRepository refreshTokenRepository;
+    private final ChatMemberRepository chatMemberRepository;
     private final LoginLockService loginLockService;
     private final PasswordResetService passwordResetService;
     private final HandoverService handoverService;
@@ -159,6 +161,7 @@ public class UserServiceImpl implements UserService {
         UserResponse response = UserResponse.from(user);
         if (!active) {
             refreshTokenRepository.revokeAllOfUser(id);
+            chatMemberRepository.passOnGroups(id);
         }
         tell(user, user.getRole().getLevel());
         log.info("User status changed: id={}, active={}, ignoreOpenWork={}, byUserId={}",
